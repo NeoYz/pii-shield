@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PiiEngine } from '../src/app/pii/engine/engine';
+import { createDefaultRecognizers } from '../src/app/pii/recognizers';
+
+const engine = new PiiEngine(createDefaultRecognizers());
+
+test('detects and anonymizes Indian PII', () => {
+  const result = engine.anonymize(
+    'Rahul Sharma lives in Mumbai. Aadhaar 2345 6789 0123, mobile +91 98450 12345.',
+  );
+  const types = result.entities.map((entity) => entity.entityType);
+  assert.ok(types.includes('PERSON'));
+  assert.ok(types.includes('LOCATION'));
+  assert.ok(types.includes('IN_AADHAAR'));
+  assert.ok(types.includes('PHONE_NUMBER'));
+  assert.match(result.anonymizedText, /\{\{PERSON_1\}\}/);
+  assert.match(result.anonymizedText, /\{\{IN_AADHAAR_1\}\}/);
+  assert.ok(!result.anonymizedText.includes('2345 6789 0123'));
+});
+
+test('round-trips text through the entity mapping', () => {
+  const text = 'Email rahul.sharma@example.com or call +91 98450 12345.';
+  const result = engine.anonymize(text);
+  const restored = engine.deanonymize(
+    result.anonymizedText,
+    result.entityMapping,
+  );
+  assert.equal(restored, text);
+});
+
+test('same value always gets the same placeholder', () => {
+  const result = engine.anonymize('Rahul called. Later Rahul wrote again.');
+  const placeholders = [
+    ...result.anonymizedText.matchAll(/\{\{PERSON_\d+\}\}/g),
+  ].map((m) => m[0]);
+  assert.equal(placeholders.length, 2);
+  assert.equal(new Set(placeholders).size, 1);
+});
+
+test('hash strategy is one-way but recorded in the hash mapping', () => {
+  const result = engine.anonymize('Email rahul@example.com', {
+    strategies: { EMAIL_ADDRESS: 'hash' },
+  });
+  assert.equal(Object.keys(result.entityMapping).length, 0);
+  const [hash] = Object.keys(result.hashMapping);
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.equal(result.hashMapping[hash], 'rahul@example.com');
+  assert.ok(result.anonymizedText.includes(hash));
+});
+
+test('encrypt strategy produces a reversible token mapping', () => {
+  const result = engine.anonymize('Email rahul@example.com', {
+    strategies: { EMAIL_ADDRESS: 'encrypt' },
+  });
+  const [token] = Object.keys(result.encryptMapping);
+  assert.match(token, /^enc:/);
+  assert.equal(
+    engine.deanonymize(
+      result.anonymizedText,
+      {},
+      undefined,
+      result.encryptMapping,
+    ),
+    'Email rahul@example.com',
+  );
+});
+
+test('allow list keeps terms in clear text', () => {
+  const text = 'Contoso Bank and Rahul Sharma';
+  const all = engine.detect(text);
+  assert.ok(all.some((entity) => entity.text === 'Contoso Bank'));
+
+  const allowed = engine.detect(text, { allowList: ['Contoso Bank'] });
+  assert.ok(!allowed.some((entity) => entity.text === 'Contoso Bank'));
+});
+
+test('entity-type allow-list suppresses the whole type', () => {
+  const entities = engine.detect('Email a@b.com or call 98765 43210', {
+    entityTypeAllowList: ['EMAIL_ADDRESS'],
+  });
+  assert.ok(!entities.some((entity) => entity.entityType === 'EMAIL_ADDRESS'));
+  assert.ok(entities.some((entity) => entity.entityType === 'PHONE_NUMBER'));
+});
+
+test('detect does not mutate the input text and reports offsets', () => {
+  const text = 'Aadhaar 2345 6789 0123';
+  const entities = engine.detect(text);
+  const aadhaar = entities.find((entity) => entity.entityType === 'IN_AADHAAR');
+  assert.ok(aadhaar);
+  assert.equal(text.slice(aadhaar.start, aadhaar.end), aadhaar.text);
+});

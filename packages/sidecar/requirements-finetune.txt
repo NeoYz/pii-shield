@@ -1,0 +1,9 @@
+# Extra dependencies for the fine-tuning worker (sidecar/finetune.py).
+# The Presidio sidecar requirements remain enough for NER inference.
+transformers>=4.46
+torch>=2.2
+accelerate>=0.30
+datasets>=2.20
+optimum[exporters]>=1.20
+seqeval>=1.2
+peft>=0.12

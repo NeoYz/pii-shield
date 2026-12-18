@@ -1,0 +1,8 @@
+node_modules
+dist
+data
+bun.lock
+*.md
+coverage
+.env
+packages/vendor

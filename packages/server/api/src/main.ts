@@ -1,0 +1,81 @@
+import './app/telemetry/otel';
+import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
+import {
+  FastifyAdapter,
+  NestFastifyApplication,
+} from '@nestjs/platform-fastify';
+import { Logger, ValidationPipe } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import fastifySwagger from '@fastify/swagger';
+import fastifySwaggerUi from '@fastify/swagger-ui';
+import { AppModule } from './app.module';
+import { DEFAULT_ENCRYPT_BACKEND, initPqc } from './app/pii/engine/operators';
+import { initPrivacyRedact } from './app/pii/recognizers/privacy-redact';
+
+async function bootstrap(): Promise<void> {
+  if (DEFAULT_ENCRYPT_BACKEND === 'pqc') {
+    await initPqc();
+  }
+  try {
+    await initPrivacyRedact();
+  } catch (cause) {
+    Logger.warn(`privacy-redact not available: ${String(cause)}`, 'Bootstrap');
+  }
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter({
+      trustProxy: true,
+      bodyLimit: Number(process.env.BODY_LIMIT ?? 1_048_576),
+    }),
+  );
+
+  app.enableCors({
+    origin: (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(','),
+    credentials: true,
+  });
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    }),
+  );
+
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('PII Shield API')
+    .setDescription(
+      'PII detection, anonymization, administration, billing and fine-tuning API.',
+    )
+    .setVersion('0.1.0')
+    .addBearerAuth()
+    .addApiKey({ type: 'apiKey', name: 'X-API-Key', in: 'header' }, 'api-key')
+    .build();
+  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  const fastifyInstance = app.getHttpAdapter().getInstance();
+  const registerPlugin = fastifyInstance.register.bind(
+    fastifyInstance,
+  ) as unknown as (plugin: unknown, options: unknown) => Promise<unknown>;
+  await registerPlugin(fastifySwagger, {
+    mode: 'static',
+    specification: { document },
+  });
+  await registerPlugin(fastifySwaggerUi, { routePrefix: '/docs' });
+
+  fastifyInstance.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Cross-Origin-Opener-Policy', 'same-origin');
+    return payload;
+  });
+
+  const port = Number(process.env.PORT ?? 8000);
+  await app.listen(port, '0.0.0.0');
+  Logger.log(
+    `PII Shield API listening on http://localhost:${port}`,
+    'Bootstrap',
+  );
+}
+
+void bootstrap();

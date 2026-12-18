@@ -1,0 +1,23 @@
+import TextareaAutosize, {
+  TextareaAutosizeProps,
+} from 'react-textarea-autosize';
+import { cn } from '../../lib/utils';
+
+function Textarea({ className, ...props }: TextareaAutosizeProps) {
+  return (
+    <TextareaAutosize
+      data-slot="textarea"
+      cacheMeasurements={false}
+      minRows={1}
+      maxRows={12}
+      className={cn(
+        'flex w-full rounded-lg border border-gray-8 bg-gray-1 px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] outline-none placeholder:text-gray-11 focus-visible:border-gray-8 focus-visible:ring-[3px] focus-visible:ring-gray-8/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger-9 aria-invalid:ring-danger-9/20',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export { Textarea };
+export type { TextareaAutosizeProps };

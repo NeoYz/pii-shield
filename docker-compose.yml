@@ -1,0 +1,55 @@
+services:
+  api:
+    build: ./packages/server/api
+    ports:
+      - '8000:8000'
+    environment:
+      PORT: 8000
+      DATABASE_PATH: /data/pii-shield.db
+      SESSION_TTL_SECONDS: 86400
+      CORS_ORIGIN: http://localhost:5173
+      AUTH_ENABLED: 'false'
+      # API_KEY_USER: user-dev-key
+      # API_KEY_ADMIN: admin-dev-key
+      ENCRYPTION_SECRET: change-me-in-production
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://lgtm:4318}
+      TRANSFORMERS_NER_ENABLED: ${TRANSFORMERS_NER_ENABLED:-false}
+      PRESIDIO_NER_ENABLED: ${PRESIDIO_NER_ENABLED:-false}
+      PRESIDIO_URL: ${PRESIDIO_URL:-http://presidio:5002}
+    volumes:
+      - pii-data:/data
+    restart: unless-stopped
+
+  admin:
+    build: ./packages/web
+    ports:
+      - '5173:80'
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # Grafana LGTM (Loki, Grafana, Tempo, Mimir) for local traces + metrics.
+  # Start with: docker compose --profile observability up
+  lgtm:
+    image: grafana/otel-lgtm:latest
+    profiles: ['observability']
+    ports:
+      - '3000:3000' # Grafana
+      - '4318:4318' # OTLP HTTP
+    restart: unless-stopped
+
+  # Presidio NER sidecar (spaCy / Stanza / Transformers).
+  # Start with: docker compose --profile presidio up
+  presidio:
+    profiles: ['presidio']
+    build:
+      context: ./packages/sidecar
+      args:
+        NLP_ENGINE: ${NLP_ENGINE:-spacy}
+    ports:
+      - '5002:5002'
+    restart: unless-stopped
+
+volumes:
+  pii-data:

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: bun install
+        working-directory: nestjs
+
+      - name: Lint (types)
+        run: bun run lint
+        working-directory: nestjs
+
+      - name: Lint (eslint)
+        run: bun run lint:eslint
+        working-directory: nestjs
+
+      - name: Test
+        run: bun run test
+        working-directory: nestjs
+
+      - name: Build
+        run: bun run build
+        working-directory: nestjs

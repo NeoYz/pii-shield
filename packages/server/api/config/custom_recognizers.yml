@@ -1,0 +1,42 @@
+# PII Shield (NestJS) — custom regex recognizers
+#
+# Same format as the Python service's config/custom_recognizers.yml:
+# define extra entity types without writing code.
+#
+#   - name:              recognizer name
+#     supported_entity:  entity label (e.g. CISCO_VERSION)
+#     patterns:          [{ name, regex, score }]
+#     context:           words that boost confidence nearby
+#     global_regex_flags: Python re flags (optional, default 26 = i|m|s)
+#
+# Regex escaping: YAML strings need double backslashes (\\b, \\d, ...).
+
+recognizers:
+  # Hides Cisco IOS / IOS-XE / NX-OS / ASA version strings, e.g.
+  #   "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.2(2)E9, ..."
+  #   "Cisco Adaptive Security Appliance Software Version 9.16(4)"
+  - name: 'CiscoVersionRecognizer'
+    supported_entity: 'CISCO_VERSION'
+    supported_language: 'en'
+    patterns:
+      - name: 'cisco_version_labeled'
+        regex: "\\bversion\\s*(?:is|:|=|-)?\\s*\\d+(?:\\.\\d+)+(?:\\([^)]{1,20}\\))?[a-z0-9]*"
+        score: 0.85
+      - name: 'cisco_version_bare'
+        regex: "\\b\\d{1,2}\\.\\d{1,2}\\(\\d{1,2}[a-zA-Z]?\\)[a-zA-Z]?\\d*\\b"
+        score: 0.55
+      # Bare short version ("12.1"): below threshold alone, boosted by context
+      # words (cisco/ios/firmware/version). Lookarounds avoid IP octets.
+      - name: 'cisco_version_short'
+        regex: "(?<![\\d.])\\d{1,2}\\.\\d{1,2}(?![\\d.])"
+        score: 0.3
+    context:
+      - cisco
+      - ios
+      - iosxe
+      - nx-os
+      - nxos
+      - asa
+      - firmware
+      - software
+      - version

@@ -1,0 +1,126 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Post,
+  Put,
+} from '@nestjs/common';
+import { AuthService } from '../auth/auth.service';
+import {
+  CurrentPrincipal,
+  RequireProjectRole,
+  Public,
+  RequireAuthenticated,
+  RequireUser,
+} from '../auth/auth.decorators';
+import { Principal } from '../auth/principal';
+import { PiiService } from '../pii/pii.service';
+import { AppsService } from '../apps/apps.service';
+import { SessionsRepository } from '../sessions/sessions.repository';
+import { AuditService } from '../audit/audit.service';
+import { NerCoordinator } from '../pii/recognizers/ner-coordinator';
+import { NerModelService } from '../pii/ner-model.service';
+import { RecognizerRegistryService } from '../recognizers/recognizer-registry.service';
+import { UpdateNerModelDto } from './ner-model.dto';
+
+@Controller()
+export class SystemController {
+  constructor(
+    private readonly auth: AuthService,
+    private readonly pii: PiiService,
+    private readonly apps: AppsService,
+    private readonly sessions: SessionsRepository,
+    private readonly audit: AuditService,
+    private readonly ner: NerCoordinator,
+    private readonly nerModels: NerModelService,
+    private readonly registry: RecognizerRegistryService,
+  ) {}
+
+  @Get('health')
+  @Public()
+  health(): { status: string } {
+    // Liveness probe: always public, no database or auth dependency.
+    return { status: 'ok' };
+  }
+
+  @Get('me')
+  @RequireAuthenticated()
+  me(@CurrentPrincipal() principal: Principal) {
+    return {
+      authEnabled: this.auth.enabled,
+      subject: principal.subject ?? null,
+      name: principal.name,
+      kind: principal.kind,
+      roles: [...principal.roles].sort(),
+      isUser: principal.isUser,
+      isAdmin: principal.isAdmin,
+      isPlatformAdmin: principal.isPlatformAdmin,
+      expiresAt: principal.expiresAt ?? null,
+    };
+  }
+
+  @Get('supported-entities')
+  @RequireUser()
+  supportedEntities(): string[] {
+    return this.registry.supportedEntitiesForCurrentProject();
+  }
+
+  @Get('ner-backends')
+  @RequireUser()
+  nerBackends() {
+    return {
+      backends: this.ner.status,
+      defaults: this.ner.backends,
+    };
+  }
+
+  @Get('ner-models')
+  @RequireUser()
+  nerModelsList() {
+    return {
+      current: this.nerModels.current,
+      default: this.nerModels.defaultModel,
+      catalog: this.nerModels.catalog,
+    };
+  }
+
+  @Put('ner-models')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  updateNerModel(@Body() dto: UpdateNerModelDto) {
+    return { current: this.nerModels.update(dto.model) };
+  }
+
+  @Post('ner-models')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  updateNerModelPost(@Body() dto: UpdateNerModelDto) {
+    return { current: this.nerModels.update(dto.model) };
+  }
+
+  @Delete('ner-models')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  @HttpCode(200)
+  resetNerModel() {
+    return { current: this.nerModels.reset() };
+  }
+
+  @Get('stats')
+  @RequireUser()
+  stats() {
+    const apps = this.apps.list();
+    return {
+      apps: apps.length,
+      sessions: this.sessions.count(),
+      supportedEntities: this.pii.supportedEntities.length,
+      strategiesConfigured: apps.reduce(
+        (total, app) => total + Object.keys(app.config).length,
+        0,
+      ),
+      recentAudit: this.audit.list({ limit: 5 }),
+    };
+  }
+}

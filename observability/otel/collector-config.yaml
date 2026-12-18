@@ -1,0 +1,44 @@
+# Reference OTel Collector configuration for PII Shield.
+# The API exports OTLP/HTTP to 4318; this collector fans out to Prometheus
+# (metrics), Tempo (traces) and Loki (logs) - the same stack as the
+# grafana/otel-lgtm Docker profile.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  batch: {}
+  resource:
+    attributes:
+      - key: service.namespace
+        value: pii-shield
+        action: upsert
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:9464
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  loki:
+    endpoint: http://loki:3100/loki/api/v1/push
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [batch, resource]
+      exporters: [prometheus]
+    traces:
+      receivers: [otlp]
+      processors: [batch, resource]
+      exporters: [otlp/tempo]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [loki]

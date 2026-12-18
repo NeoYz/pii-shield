@@ -1,0 +1,286 @@
+export type Strategy = 'replace' | 'hash' | 'encrypt' | 'fake' | 'mask';
+
+export const STRATEGIES: Strategy[] = [
+  'replace',
+  'hash',
+  'encrypt',
+  'fake',
+  'mask',
+];
+
+export interface AppRecord {
+  appId: string;
+  appName: string;
+  config: Record<string, Strategy>;
+  allowList: string[];
+  entityTypeAllowList: string[];
+  entityKeywordAllowList: Record<string, string[]>;
+  nerBackends: string[];
+  createdAt: string;
+}
+
+export interface NerBackendStatus {
+  id: 'llm' | 'transformers' | 'presidio';
+  enabled: boolean;
+}
+
+export interface NerBackendsResponse {
+  backends: NerBackendStatus[];
+  defaults: string[];
+}
+
+export interface NerModelOption {
+  id: string;
+  label: string;
+  language: string;
+  note: string;
+}
+
+export interface NerModelsResponse {
+  current: string;
+  default: string;
+  catalog: NerModelOption[];
+}
+
+export type FinetuneStatus =
+  'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface FinetuneJob {
+  id: string;
+  baseModel: string;
+  outputName: string;
+  status: FinetuneStatus;
+  dataset: string;
+  hyperparameters: {
+    epochs: number;
+    batchSize: number;
+    learningRate: number;
+    maxLength: number;
+  };
+  progress: number;
+  logs: string;
+  artifactPath: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface FinetunedModel {
+  id: string;
+  name: string;
+  baseModel: string;
+  modelId: string;
+  path: string;
+  jobId: string | null;
+  createdAt: string;
+}
+
+export interface DetectedEntity {
+  entityType: string;
+  start: number;
+  end: number;
+  score: number;
+  text: string;
+}
+
+export interface AnonymizeResponse {
+  id: string;
+  text: string;
+  anonymizedText: string;
+  entityMapping: Record<string, string>;
+  hashMapping: Record<string, string>;
+  encryptMapping: Record<string, string>;
+  entities: DetectedEntity[];
+}
+
+export interface DeanonymizeResponse {
+  id: string;
+  text: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  timestamp: string;
+  action: string;
+  appId: string;
+  appName: string;
+  details: string;
+  actor: string;
+}
+
+export interface StatsResponse {
+  apps: number;
+  sessions: number;
+  supportedEntities: number;
+  strategiesConfigured: number;
+  recentAudit: AuditEntry[];
+}
+
+export interface CustomPattern {
+  name?: string;
+  regex: string;
+  score?: number;
+}
+
+export interface CustomRecognizer {
+  id: string;
+  name: string;
+  entityType: string;
+  patterns: CustomPattern[];
+  context: string[];
+  contextScore: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RecognizerView {
+  key: string;
+  name: string;
+  entityType: string;
+  source: 'default' | 'custom';
+  enabled: boolean;
+  overridden: boolean;
+  context: string[];
+  contextScore: number;
+  patterns: Array<{ name: string; regex: string; score: number }>;
+}
+
+export interface MeResponse {
+  authEnabled: boolean;
+  subject: string | null;
+  name: string;
+  kind: 'anonymous' | 'user' | 'admin' | 'platform-admin' | 'service';
+  roles: string[];
+  isUser: boolean;
+  isAdmin: boolean;
+  isPlatformAdmin: boolean;
+  expiresAt: number | null;
+}
+
+export type UserRole = 'platform-admin' | 'admin' | 'user';
+export type UserStatus = 'active' | 'invited' | 'disabled';
+
+export interface AuthStatus {
+  authEnabled: boolean;
+  hasUsers: boolean;
+  signupAllowed: boolean;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  status: UserStatus;
+  imageUrl: string;
+  emailVerified: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface AuthSession {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: AuthUser;
+}
+
+export interface BillingPlan {
+  id: string;
+  name: string;
+  description: string;
+  includedTokens: number;
+  pricePerMillionTokens: number;
+  highlight?: boolean;
+}
+
+export interface BillingSubscription {
+  planId: string;
+  status: string;
+  startedAt: string;
+  updatedAt: string;
+  monthlyLimitTokens: number;
+}
+
+export interface UsageEvent {
+  id: string;
+  appId: string;
+  endpoint: string;
+  provider: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  createdAt: string;
+}
+
+export interface UsageSummary {
+  periodStart: string;
+  totalTokens: number;
+  billableTokens: number;
+  estimatedCostUsd: number;
+  includedTokens: number;
+  includedRemaining: number;
+  eventCount: number;
+  byEndpoint: Array<{ key: string; tokens: number; events: number }>;
+  byApp: Array<{ key: string; tokens: number; events: number }>;
+}
+
+export interface BillingOverview {
+  plan: BillingPlan;
+  plans: BillingPlan[];
+  subscription: BillingSubscription;
+  usage: UsageSummary;
+  currency: string;
+}
+
+export interface Project {
+  id: string;
+  displayName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProjectRole = 'owner' | 'admin' | 'member';
+
+export interface ProjectMember {
+  projectId: string;
+  userId: string;
+  role: ProjectRole;
+  createdAt: string;
+  name: string;
+  email: string;
+}
+
+export type ApiKeyRole = 'user' | 'admin' | 'platform-admin';
+
+export interface ApiKeyRecord {
+  id: string;
+  name: string;
+  prefix: string;
+  role: ApiKeyRole;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface OidcConfig {
+  enabled: boolean;
+  issuer?: string;
+  clientId?: string;
+  authorizationEndpoint?: string;
+  scopes?: string;
+  redirectUri?: string;
+}
+
+export interface Invitation {
+  id: string;
+  email: string;
+  role: UserRole;
+  invitedBy: string;
+  expiresAt: number;
+  acceptedAt: string | null;
+  createdAt: string;
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+data/
+.cache/
+.env
+*.log
+.DS_Store
+packages/vendor/privacy-redact/public/vendor/
+.turbo/
+.vite/
+coverage/
+playwright-report/
+test-results/
+.auth/

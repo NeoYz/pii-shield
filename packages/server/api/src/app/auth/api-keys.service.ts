@@ -1,0 +1,85 @@
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import {
+  ApiKeyRecord,
+  ApiKeysRepository,
+  ApiKeyRole,
+} from './api-keys.repository';
+import { hashToken } from './auth-tokens.service';
+
+const ENV_SEEDS: Array<{ env: string; name: string; role: ApiKeyRole }> = [
+  {
+    env: 'API_KEY_PLATFORM_ADMIN',
+    name: 'platform-admin (env)',
+    role: 'platform-admin',
+  },
+  { env: 'API_KEY_ADMIN', name: 'admin (env)', role: 'admin' },
+  { env: 'API_KEY_USER', name: 'user (env)', role: 'user' },
+];
+
+@Injectable()
+export class ApiKeysService implements OnModuleInit {
+  private seeded = false;
+
+  constructor(private readonly repository: ApiKeysRepository) {}
+
+  onModuleInit(): void {
+    this.ensureSeeded();
+  }
+
+  /** Seed the env-configured keys once, lazily (database may init later). */
+  private ensureSeeded(): void {
+    if (this.seeded) return;
+    try {
+      if (this.repository.count() > 0) {
+        this.seeded = true;
+        return;
+      }
+      for (const seed of ENV_SEEDS) {
+        const value = process.env[seed.env];
+        if (!value) continue;
+        this.repository.create({
+          name: seed.name,
+          keyHash: hashToken(value),
+          prefix: value.slice(0, 8),
+          role: seed.role,
+        });
+      }
+      this.seeded = true;
+    } catch {
+      // Database not ready yet: retry on the next call.
+    }
+  }
+
+  list(): ApiKeyRecord[] {
+    this.ensureSeeded();
+    return this.repository.list();
+  }
+
+  create(input: { name: string; role: ApiKeyRole }): {
+    key: string;
+    record: ApiKeyRecord;
+  } {
+    this.ensureSeeded();
+    const key = `psk_${randomBytes(24).toString('base64url')}`;
+    const record = this.repository.create({
+      name: input.name,
+      keyHash: hashToken(key),
+      prefix: key.slice(0, 10),
+      role: input.role,
+    });
+    return { key, record };
+  }
+
+  authenticate(token: string): ApiKeyRecord | null {
+    this.ensureSeeded();
+    const record = this.repository.findActiveByHash(hashToken(token));
+    if (!record) return null;
+    this.repository.touch(record.id);
+    return record;
+  }
+
+  revoke(id: string): boolean {
+    return this.repository.revoke(id);
+  }
+}
