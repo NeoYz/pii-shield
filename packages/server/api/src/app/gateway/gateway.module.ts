@@ -10,7 +10,7 @@ import { ProviderRegistry } from './provider-registry';
 @Module({
   imports: [AppsModule, BillingModule, CustomRecognizersModule, PolicyModule],
   controllers: [OpenAiGatewayController],
-  providers: [ProviderRegistry, OpenAiGatewayService],
-  exports: [ProviderRegistry, OpenAiGatewayService],
+  providers: [OpenAiGatewayService],
+  exports: [OpenAiGatewayService],
 })
 export class GatewayModule {}

@@ -87,6 +87,7 @@ export class ApiKeysService implements OnModuleInit {
       appId: previous.appId,
       expiresAt: previous.expiresAt,
       scopes: previous.scopes,
+      projectId: previous.projectId,
     });
     const previousExpiresAt =
       Math.floor(Date.now() / 1000) + Math.max(0, graceSeconds);
@@ -100,6 +101,7 @@ export class ApiKeysService implements OnModuleInit {
     appId?: string | null;
     expiresAt?: number | null;
     scopes?: string[];
+    projectId?: string | null;
   }): {
     key: string;
     record: ApiKeyRecord;
@@ -114,6 +116,7 @@ export class ApiKeysService implements OnModuleInit {
       appId: input.appId ?? null,
       expiresAt: input.expiresAt ?? null,
       scopes: input.scopes,
+      projectId: input.projectId ?? null,
     });
     return { key, record };
   }

@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -51,6 +51,7 @@ import {
   DetectedEntity,
   EffectiveAppConfig,
   EffectivePolicyResponse,
+  PolicySimulation,
 } from '../../lib/types';
 
 interface ApiKeyRecord {
@@ -526,6 +527,8 @@ export function ApplicationPolicyTab({ app }: { app: AppRecord }) {
         )}
       </Card>
 
+      <DraftConfigurationEditor app={app} onChanged={effective.reload} />
+
       <Card
         title={t('Application configuration versions')}
         subtitle={t(
@@ -535,6 +538,156 @@ export function ApplicationPolicyTab({ app }: { app: AppRecord }) {
         <ConfigVersions appId={app.appId} onRolledBack={effective.reload} />
       </Card>
     </div>
+  );
+}
+
+interface DraftState {
+  activeVersion: number;
+  active: Record<string, unknown>;
+  draft: Record<string, unknown> | null;
+  draftVersion: number | null;
+  updatedAt: string | null;
+  diff: Array<{ path: string; before: unknown; after: unknown }>;
+}
+
+function DraftConfigurationEditor({
+  app,
+  onChanged,
+}: {
+  app: AppRecord;
+  onChanged: () => void;
+}) {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const draftApi = useApi<DraftState>(`/apps/${app.appId}/config-draft`);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!draftApi.data) return;
+    setText(
+      JSON.stringify(draftApi.data.draft ?? draftApi.data.active, null, 2),
+    );
+  }, [draftApi.data]);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const config = JSON.parse(text) as Record<string, unknown>;
+      await api(`/apps/${app.appId}/config-draft`, {
+        method: 'PUT',
+        body: { config },
+      });
+      toast(t('Draft saved'), 'success');
+      draftApi.reload();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const publish = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/apps/${app.appId}/config-draft/publish`, {
+        method: 'POST',
+        body: { expectedVersion: app.configVersion },
+      });
+      toast(t('Draft published'), 'success');
+      draftApi.reload();
+      onChanged();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discard = async () => {
+    setBusy(true);
+    try {
+      await api(`/apps/${app.appId}/config-draft`, { method: 'DELETE' });
+      toast(t('Draft discarded'), 'success');
+      draftApi.reload();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card
+      title={t('Draft configuration')}
+      subtitle={t(
+        'Drafts never affect live traffic. Publishing is validated and versioned.',
+      )}
+    >
+      {draftApi.loading && <Spinner />}
+      {draftApi.error && (
+        <p className="text-sm text-danger-11">{draftApi.error}</p>
+      )}
+      {draftApi.data && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <Badge tone="info">active v{draftApi.data.activeVersion}</Badge>
+            {draftApi.data.draftVersion !== null ? (
+              <Badge tone="warning">draft v{draftApi.data.draftVersion}</Badge>
+            ) : (
+              <Badge tone="default">{t('no draft')}</Badge>
+            )}
+            {draftApi.data.updatedAt && (
+              <span>{new Date(draftApi.data.updatedAt).toLocaleString()}</span>
+            )}
+          </div>
+          <Textarea
+            rows={12}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            spellCheck={false}
+            className="font-mono text-xs"
+          />
+          {error && <p className="text-sm text-danger-11">{error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button loading={busy} onClick={save}>
+              {t('Save draft')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={!draftApi.data.draft}
+              onClick={publish}
+            >
+              {t('Publish draft')}
+            </Button>
+            <Button
+              variant="ghost"
+              loading={busy}
+              disabled={!draftApi.data.draft}
+              onClick={discard}
+            >
+              {t('Discard draft')}
+            </Button>
+          </div>
+          {draftApi.data.diff.length > 0 && (
+            <div className="rounded-lg border border-border p-3">
+              <strong className="text-xs">{t('Configuration diff')}</strong>
+              <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
+                {draftApi.data.diff.slice(0, 30).map((change) => (
+                  <li key={change.path} className="font-mono">
+                    {change.path}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -909,6 +1062,42 @@ export function ApplicationPlaygroundTab({ app }: { app: AppRecord }) {
   const [output, setOutput] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
+  const [simulation, setSimulation] = useState<PolicySimulation | null>(null);
+  const policy = useApi<EffectivePolicyResponse>(
+    `/policies/effective/${app.appId}`,
+  );
+  const actions = (policy.data?.effective?.actions ?? {}) as Record<
+    string,
+    string
+  >;
+  const strategies = (policy.data?.effective?.strategies ?? {}) as Record<
+    string,
+    string
+  >;
+  const actionFor = (entityType: string): string =>
+    actions[entityType] ??
+    (strategies[entityType]
+      ? `transform:${strategies[entityType]}`
+      : 'transform:replace');
+
+  const simulate = async () => {
+    if (!entities.length) return;
+    try {
+      const result = await api<PolicySimulation>('/policies/simulate', {
+        method: 'POST',
+        body: {
+          appId: app.appId,
+          entities: entities.map((entity) => ({
+            entityType: entity.entityType,
+            score: entity.score,
+          })),
+        },
+      });
+      setSimulation(result);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  };
 
   const run = async (event: FormEvent) => {
     event.preventDefault();
@@ -934,6 +1123,7 @@ export function ApplicationPlaygroundTab({ app }: { app: AppRecord }) {
         setOutput(result.anonymizedText);
       }
       setLatency(performance.now() - started);
+      setSimulation(null);
     } catch (cause) {
       setError(errorMessage(cause));
       setEntities([]);
@@ -987,9 +1177,17 @@ export function ApplicationPlaygroundTab({ app }: { app: AppRecord }) {
             <Button type="submit" variant="primary" loading={busy}>
               {t('Run')}
             </Button>
+            <Button
+              type="button"
+              disabled={!entities.length}
+              onClick={simulate}
+            >
+              {t('Simulate policy')}
+            </Button>
             {latency !== null && (
               <span className="text-xs text-muted-foreground">
-                {latency.toFixed(1)} ms
+                {latency.toFixed(1)} ms · {t('configuration')} v
+                {app.configVersion}
               </span>
             )}
           </div>
@@ -1005,7 +1203,8 @@ export function ApplicationPlaygroundTab({ app }: { app: AppRecord }) {
                 <TableHead>{t('Type')}</TableHead>
                 <TableHead>{t('Value')}</TableHead>
                 <TableHead>{t('Confidence')}</TableHead>
-                <TableHead>{t('Source')}</TableHead>
+                <TableHead>{t('Detector')}</TableHead>
+                <TableHead>{t('Applied action')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1021,7 +1220,63 @@ export function ApplicationPlaygroundTab({ app }: { app: AppRecord }) {
                     {(entity.score * 100).toFixed(1)}%
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {entity.entityType.startsWith('PERSON') ? 'ner' : 'pattern'}
+                    {entity.recognizer ?? t('unavailable')}
+                    {entity.detectorCategory
+                      ? ` (${entity.detectorCategory})`
+                      : ''}
+                    {entity.model ? ` · ${entity.model}` : ''}
+                    {entity.sources && entity.sources.length > 1
+                      ? ` +${entity.sources.length - 1}`
+                      : ''}
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {actionFor(entity.entityType)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+
+      {simulation && (
+        <Card title={t('Policy simulation')}>
+          <div className="mb-2 flex gap-2">
+            <Badge tone={simulation.blocked ? 'danger' : 'success'}>
+              {simulation.blocked ? 'blocked' : 'allowed'}
+            </Badge>
+            {simulation.quarantined && (
+              <Badge tone="warning">quarantined</Badge>
+            )}
+            <Badge tone="default">{simulation.transformed} transformed</Badge>
+          </div>
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>{t('Entity')}</TableHead>
+                <TableHead>{t('Decision')}</TableHead>
+                <TableHead>{t('Reason')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {simulation.decisions.map((decision) => (
+                <TableRow key={decision.index}>
+                  <TableCell>{decision.entityType}</TableCell>
+                  <TableCell>
+                    <Badge
+                      tone={
+                        decision.decision === 'block'
+                          ? 'danger'
+                          : decision.decision === 'quarantine'
+                            ? 'warning'
+                            : 'default'
+                      }
+                    >
+                      {decision.decision}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {decision.reason}
                   </TableCell>
                 </TableRow>
               ))}

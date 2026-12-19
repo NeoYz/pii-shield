@@ -20,6 +20,8 @@ import { migration0017ApiKeyScopes } from './0017-api-key-scopes';
 import { migration0018PolicyVersions } from './0018-policy-versions';
 import { migration0019SessionOwnership } from './0019-session-ownership';
 import { migration0020ApplicationManagement } from './0020-application-management';
+import { migration0021InitialConfigSnapshots } from './0021-initial-config-snapshots';
+import { migration0022ApiKeyProject } from './0022-api-key-project';
 
 export const migrations: DatabaseMigration[] = [
   migration0001InitialSchema,
@@ -41,6 +43,8 @@ export const migrations: DatabaseMigration[] = [
   migration0018PolicyVersions,
   migration0019SessionOwnership,
   migration0020ApplicationManagement,
+  migration0021InitialConfigSnapshots,
+  migration0022ApiKeyProject,
 ];
 
 export type { DatabaseMigration };

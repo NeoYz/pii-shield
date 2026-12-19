@@ -27,12 +27,26 @@ export interface Recognizer {
   analyze(text: string): RecognizerResult[];
 }
 
+export interface DetectorSource {
+  recognizer: string;
+  score: number;
+  model?: string;
+  revision?: string;
+}
+
 export interface DetectedEntity {
   entityType: string;
   start: number;
   end: number;
   score: number;
   text: string;
+  /** Winning detector identifier (backward-compatible optional fields). */
+  recognizer?: string;
+  detectorCategory?: 'pattern' | 'statistical' | 'ner' | 'external';
+  model?: string;
+  revision?: string;
+  /** Every detector that contributed to the fused span. */
+  sources?: DetectorSource[];
 }
 
 export interface AnonymizeOptions {

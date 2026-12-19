@@ -17,8 +17,8 @@ YAML, type-checks alone or an earlier audit's claim never upgrade a status.
 | `bun run test:pqc` | PASS - 6/6 |
 | `RUN_REAL_NER_TESTS=true tsx --test test/ner-real-inference.test.ts` | PASS - 3/3 real ONNX inference (English, Persian/Arabic, chunking) |
 | `RUN_REAL_NER_TESTS=true tsx bench/ner-eval/run.ts` | PASS - 320 documents, hybrid F1 76.5% |
-| `bash packages/tests-sdk/run-e2e.sh` | PASS - TS SDK 15/15, Python SDK 10/10 |
-| `NER_ENABLED=true bash packages/tests-sdk/run-e2e.sh` | PASS - TS SDK 16/16, Python SDK 10/10 |
+| `bash packages/tests-sdk/run-e2e.sh` | PASS - TS SDK 23 pass + 1 skip, Python SDK 16/16 |
+| `NER_ENABLED=true NER_MODEL=onnx-community/nym-pii-multilingual-ONNX NER_DTYPE=q4 bash packages/tests-sdk/run-e2e.sh` | PASS - TS SDK 24/24, Python SDK 16/16 |
 | `bun run bench` (`bench/run.ts`) | PASS - 51 entries / 180 entities, P 97.7% R 93.3% F1 95.5%, multilingual F1 99.1%, restoration 51/51 |
 | `bun run format:check` | PASS after formatting the files touched in this pass |
 | `migrate:sessions --verify` / `--dry-run` / real run / `--verify` | PASS - exit 1 / 0 / 0 / 0 on a seeded legacy database |
@@ -53,7 +53,22 @@ YAML, type-checks alone or an earlier audit's claim never upgrade a status.
 | Browser E2E | BLOCKED | No running stack |
 | Regression benchmark | VERIFIED | Reproduced documented numbers |
 
-## Application Management V2 (this phase)
+## Application Management V2.1 (this phase)
+
+| Capability | Status | Evidence |
+| --- | --- | --- |
+| Unified configuration mutation pipeline + immutable history | VERIFIED | `application-v2-1.test.ts` |
+| Draft lifecycle (save/diff/discard/publish) and rollback | VERIFIED | `application-v2-1.test.ts` |
+| Secure production defaults and explicit model/detector semantics | VERIFIED | `application-v2-1.test.ts` |
+| Candidate validation (catalog, NER coverage, retention, parent policy) | VERIFIED | `application-v2-1.test.ts` |
+| Runtime enforcement of every exposed security setting | VERIFIED | `APPLICATION_RUNTIME_ENFORCEMENT.md`, gateway tests |
+| Privacy-safe audit events | VERIFIED | `application-v2-1.test.ts` |
+| Real detector provenance | VERIFIED | `engine.test.ts` |
+| Application-scoped official SDK + real NER E2E | VERIFIED | `APPLICATION_SCOPED_E2E.md` |
+| Embedded policy editor | PARTIAL | Effective viewer + deep link + draft editor |
+| Application analytics beyond persisted aggregates | PARTIAL | Unavailable metrics listed explicitly |
+
+## Application Management V2 (previous phase)
 
 | Capability | Status | Evidence |
 | --- | --- | --- |

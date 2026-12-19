@@ -20,6 +20,7 @@ import { PolicyService } from '../policy/policy.service';
 import { EffectivePolicy, mergePolicyLayers } from '../policy/policy-engine';
 import {
   assertDetectionCoverage,
+  requestedNerBackends,
   assertPolicyActions,
   buildPrivacyOptions,
   collectTransformStrings,
@@ -199,7 +200,9 @@ export class ProxyService implements OnModuleDestroy {
             policyToolDestinations: policy.toolDestinations,
           });
           const allowed =
-            decision.allowed && app?.settings.restoreEnabled !== false;
+            decision.allowed &&
+            app?.settings.restoreEnabled !== false &&
+            app?.settings.toolCalling !== false;
           this.audit?.record(
             allowed
               ? 'TOOL_ARGUMENTS_RESTORED'
@@ -410,9 +413,14 @@ export class ProxyService implements OnModuleDestroy {
     policy: EffectivePolicy,
   ): Promise<Map<string, RecognizerResult[]>> {
     const results = new Map<string, RecognizerResult[]>();
-    const requested = app?.nerBackends?.length
-      ? app.nerBackends
-      : (this.ner?.backends ?? []);
+    const { requested, enabled } = requestedNerBackends(
+      app,
+      this.ner?.backends ?? [],
+    );
+    if (!enabled) {
+      assertDetectionCoverage(policy, requested, 0);
+      return results;
+    }
     if (!this.ner) {
       if (requested.length) {
         throw new ServiceUnavailableException(
@@ -426,7 +434,7 @@ export class ProxyService implements OnModuleDestroy {
       if (!text.trim()) continue;
       const report = await this.ner.analyzeDetailed(
         text,
-        app?.nerBackends,
+        requested,
         this.nerModels?.current,
       );
       failures += report.failures.length;

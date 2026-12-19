@@ -11,7 +11,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { AppsService } from './apps.service';
+import { AppsService, boundedGraceSeconds } from './apps.service';
 import {
   AllowListDto,
   AppSettingsDto,
@@ -26,6 +26,7 @@ import {
   ListApplicationsQueryDto,
   NerBackendsDto,
   PublishConfigurationDto,
+  PublishDraftDto,
   RegisterAppDto,
   UpdateAppConfigDto,
   UpdateApplicationDto,
@@ -157,6 +158,51 @@ export class AppsController {
     @CurrentPrincipal() principal: Principal,
   ) {
     return this.apps.publishConfiguration(appId, dto, principal.name);
+  }
+
+  @Get(':appId/config-draft')
+  @RequireUser()
+  getDraft(@Param('appId') appId: string) {
+    return this.apps.getDraft(appId);
+  }
+
+  @Put(':appId/config-draft')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  saveDraft(
+    @Param('appId') appId: string,
+    @Body() dto: ValidateConfigurationDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.saveDraft(appId, dto, principal.name);
+  }
+
+  @Delete(':appId/config-draft')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  @HttpCode(204)
+  discardDraft(
+    @Param('appId') appId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    this.apps.discardDraft(appId, principal.name);
+  }
+
+  @Get(':appId/config-draft/diff')
+  @RequireUser()
+  draftDiff(@Param('appId') appId: string) {
+    return { appId, diff: this.apps.getDraft(appId).diff };
+  }
+
+  @Post(':appId/config-draft/publish')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  publishDraft(
+    @Param('appId') appId: string,
+    @Body() dto: PublishDraftDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.publishDraft(appId, dto.expectedVersion, principal.name);
   }
 
   @Get(':appId/config-versions')

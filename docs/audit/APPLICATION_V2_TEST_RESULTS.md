@@ -67,3 +67,14 @@ headers explicitly; the E2E lifecycle test exercises it.
   uses platform keys against the controlled upstream).
 - Live PostgreSQL/Redis, Kubernetes, load tests - unchanged platform blockers.
 - Real external inference provider - unchanged (RB-07).
+
+---
+
+## V2.1 (2026-12-19)
+
+The V2.1 suite adds 13 API tests, extends the gateway runtime test and engine
+provenance tests, and adds application-scoped TS/Python SDK tests.
+
+Final counts: API **338 tests / 327 pass / 11 skipped / 0 fail**, Playwright
+**12/12**, OpenAI SDK E2E with real NER **TS 24/24 + Python 16/16**. Details:
+`APPLICATION_V2_1_TEST_RESULTS.md`.

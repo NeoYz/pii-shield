@@ -1,4 +1,6 @@
 import {
+  forwardRef,
+  Inject,
   BadRequestException,
   ForbiddenException,
   Injectable,
@@ -39,6 +41,7 @@ export const PLATFORM_SCOPE_ID = 'platform';
 export class PolicyService {
   constructor(
     private readonly repository: PolicyRepository,
+    @Inject(forwardRef(() => AppsService))
     private readonly apps: AppsService,
     private readonly audit: AuditService,
     private readonly tenant: TenantService = new TenantService(),

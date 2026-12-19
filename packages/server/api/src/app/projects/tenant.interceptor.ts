@@ -60,6 +60,20 @@ export function resolveProjectId({
   const authenticated = Boolean(principal && principal.kind !== 'anonymous');
   const isPlatformAdmin = Boolean(principal?.isPlatformAdmin);
 
+  // An application-scoped API key carries its tenant: callers need not be
+  // project members, but they can never select another project.
+  if (authenticated && !isPlatformAdmin && principal?.projectId) {
+    if (requested && requested !== principal.projectId) {
+      throw new ForbiddenException(
+        `Credential is scoped to project '${principal.projectId}'.`,
+      );
+    }
+    if (!projects.findById(principal.projectId)) {
+      throw new ForbiddenException('Credential project no longer exists.');
+    }
+    return principal.projectId;
+  }
+
   if (requested) {
     if (!projects.findById(requested)) {
       throw new NotFoundException(`Project '${requested}' not found.`);

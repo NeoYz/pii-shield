@@ -49,10 +49,26 @@ export type AppType = (typeof APP_TYPES)[number];
 export const NER_BACKEND_IDS = ['llm', 'transformers', 'presidio'] as const;
 
 /** Application-level runtime settings (stored as one JSON document). */
+export type ModelAccessMode = 'inherit' | 'allowlist' | 'deny';
+export type NerMode = 'inherit' | 'restricted' | 'disabled';
+
 export interface AppSettings {
-  /** Languages the application is expected to process. */
+  /** Languages the application is expected to process (advisory). */
   languages: string[];
-  /** Empty = every model advertised by the deployment. */
+  /**
+   * Model authorization semantics:
+   * - inherit: `allowedModels` empty = every deployment model; non-empty = allowlist
+   * - allowlist: only `allowedModels` (empty = deny all)
+   * - deny: no model may be used
+   */
+  modelAccess: ModelAccessMode;
+  /**
+   * Detector semantics:
+   * - inherit: `nerBackends` empty = all globally enabled backends
+   * - restricted: exactly `nerBackends` (empty = regex-only)
+   * - disabled: no async NER
+   */
+  nerMode: NerMode;
   allowedModels: string[];
   defaultModel?: string;
   streamingEnabled: boolean;
@@ -67,8 +83,25 @@ export interface AppSettings {
   loggingEnabled: boolean;
 }
 
+/**
+ * Defaults for a new production draft. Nothing is silently enabled: the
+ * operator must opt in to model access, detectors, tools, restoration and
+ * structured output before activation.
+ */
+export const SECURE_DRAFT_SETTINGS: Partial<AppSettings> = {
+  modelAccess: 'allowlist',
+  nerMode: 'restricted',
+  streamingEnabled: false,
+  structuredOutputs: false,
+  toolCalling: false,
+  restoreEnabled: false,
+  loggingEnabled: false,
+};
+
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   languages: [],
+  modelAccess: 'inherit',
+  nerMode: 'inherit',
   allowedModels: [],
   streamingEnabled: true,
   structuredOutputs: true,
@@ -121,6 +154,14 @@ export class AppSettingsDto implements Partial<AppSettings> {
   @IsArray()
   @IsString({ each: true })
   languages?: string[];
+
+  @IsOptional()
+  @IsIn(['inherit', 'allowlist', 'deny'])
+  modelAccess?: ModelAccessMode;
+
+  @IsOptional()
+  @IsIn(['inherit', 'restricted', 'disabled'])
+  nerMode?: NerMode;
 
   @IsOptional()
   @IsArray()
@@ -310,6 +351,12 @@ export class PublishConfigurationDto {
   @IsString()
   @MaxLength(500)
   comment?: string;
+}
+
+export class PublishDraftDto {
+  @IsInt()
+  @Min(0)
+  expectedVersion!: number;
 }
 
 export class CloneApplicationDto {

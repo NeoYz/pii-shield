@@ -37,8 +37,27 @@ export function removeOverlapping(
   );
   const kept: RecognizerResult[] = [];
   for (const result of sorted) {
-    if (!kept.some((k) => result.start < k.end && result.end > k.start)) {
-      kept.push(result);
+    const overlapping = kept.filter(
+      (candidate) =>
+        result.start < candidate.end && result.end > candidate.start,
+    );
+    if (!overlapping.length) {
+      kept.push({ ...result, metadata: sourcesOf(result) });
+      continue;
+    }
+    // Keep the winner but preserve the provenance of every same-type
+    // detector that was fused away.
+    for (const winner of overlapping) {
+      if (winner.entityType !== result.entityType) continue;
+      const existing = sourcesOf(winner);
+      const added = sourcesOf(result);
+      const merged = [...(existing.sources ?? [])];
+      for (const source of added.sources ?? []) {
+        if (!merged.some((entry) => entry.recognizer === source.recognizer)) {
+          merged.push(source);
+        }
+      }
+      winner.metadata = { ...(winner.metadata ?? {}), sources: merged };
     }
   }
   return kept;
@@ -80,6 +99,12 @@ export function applyAllowLists(
 
   for (const result of results) {
     const value = text.slice(result.start, result.end);
+    // A detector span inside an already-issued placeholder (or any allow-listed
+    // token) must never be re-anonymized: it would corrupt restoration.
+    if (insideAllowedToken(text, result.start, result.end, allowedTerms)) {
+      allowedSpans.push([result.start, result.end]);
+      continue;
+    }
     if (allowedTerms.has(value.trim().toLowerCase())) {
       allowedSpans.push([result.start, result.end]);
       continue;
@@ -799,4 +824,60 @@ export function extendPersonOverInitials(
     result.end = newEnd;
   }
   return results;
+}
+
+/** Normalize a result's provenance into metadata.sources. */
+export function sourcesOf(result: RecognizerResult): {
+  sources: Array<{
+    recognizer: string;
+    score: number;
+    model?: string;
+    revision?: string;
+  }>;
+} {
+  const existing = result.metadata?.sources;
+  if (Array.isArray(existing) && existing.length) {
+    return {
+      sources: existing as Array<{
+        recognizer: string;
+        score: number;
+        model?: string;
+        revision?: string;
+      }>,
+    };
+  }
+  return {
+    sources: [
+      {
+        recognizer: result.recognizer,
+        score: result.score,
+        ...(typeof result.metadata?.model === 'string'
+          ? { model: result.metadata.model }
+          : {}),
+        ...(typeof result.metadata?.revision === 'string'
+          ? { revision: result.metadata.revision }
+          : {}),
+      },
+    ],
+  };
+}
+
+/** True when [start,end) lies inside an occurrence of an allow-listed token. */
+function insideAllowedToken(
+  text: string,
+  start: number,
+  end: number,
+  allowedTerms: Set<string>,
+): boolean {
+  if (!allowedTerms.size) return false;
+  const open = text.lastIndexOf('{{', start);
+  if (open < 0) return false;
+  const close = text.indexOf('}}', end);
+  if (close < 0) return false;
+  return allowedTerms.has(
+    text
+      .slice(open, close + 2)
+      .trim()
+      .toLowerCase(),
+  );
 }

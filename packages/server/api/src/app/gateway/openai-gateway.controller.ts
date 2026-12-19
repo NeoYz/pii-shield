@@ -39,8 +39,15 @@ export class OpenAiGatewayController {
 
   @Get('models')
   @RequireUser()
-  models() {
-    return { object: 'list', data: this.gateway.listModels() };
+  @RequireScopes('proxy:use')
+  models(
+    @CurrentPrincipal() principal: Principal,
+    @Headers('x-app-id') appId?: string,
+  ) {
+    return {
+      object: 'list',
+      data: this.gateway.listModelsFor(authorizedAppId(principal, appId)),
+    };
   }
 
   @Post('chat/completions')

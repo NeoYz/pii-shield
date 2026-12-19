@@ -75,6 +75,7 @@ echo "==> API on :$API_PORT"
   TRANSFORMERS_NER_MODEL="${NER_MODEL:-Xenova/bert-base-NER}" \
   TRANSFORMERS_NER_THRESHOLD="${NER_THRESHOLD:-0.5}" \
   TRANSFORMERS_NER_LABELS="${NER_LABELS:-}" \
+  TRANSFORMERS_NER_DTYPE="${NER_DTYPE:-}" \
   LLM_NER_ENABLED=false \
   PRESIDIO_NER_ENABLED=false \
   exec node dist/main.js
@@ -101,11 +102,12 @@ export GATEWAY_URL="http://127.0.0.1:$API_PORT/v1"
 # The platform key bypasses project membership; principal isolation itself is
 # covered by packages/server/api/test/ownership-security.test.ts.
 export GATEWAY_API_KEY=platform-key
+export GATEWAY_PLATFORM_KEY=platform-key
 export GATEWAY_ADMIN_KEY=admin-key
 export UPSTREAM_URL="http://127.0.0.1:$UPSTREAM_PORT"
 
 echo "==> TypeScript SDK tests"
-(cd "$HERE" && npx tsx --test ts/gateway.test.ts)
+(cd "$HERE" && npx tsx --test --test-concurrency=1 ts/gateway.test.ts ts/application-scoped.test.ts)
 
 echo "==> Python SDK tests"
 if [ ! -x "$HERE/python/.venv/bin/python" ]; then

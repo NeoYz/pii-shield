@@ -211,6 +211,16 @@ export interface DetectedEntity {
   end: number;
   score: number;
   text: string;
+  recognizer?: string;
+  detectorCategory?: 'pattern' | 'statistical' | 'ner' | 'external';
+  model?: string;
+  revision?: string;
+  sources?: Array<{
+    recognizer: string;
+    score: number;
+    model?: string;
+    revision?: string;
+  }>;
 }
 
 export interface AnonymizeResponse {

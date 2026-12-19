@@ -33,6 +33,7 @@ import { PolicyService } from '../policy/policy.service';
 import { EffectivePolicy, mergePolicyLayers } from '../policy/policy-engine';
 import {
   assertDetectionCoverage,
+  requestedNerBackends,
   assertPolicyActions,
   buildPrivacyOptions,
   collectJsonStrings,
@@ -160,15 +161,34 @@ export class OpenAiGatewayService {
     this.egress = EgressPolicy.fromConfig(config);
   }
 
-  listModels(): Array<{
+  /** Model catalog visible to one application (lifecycle enforced). */
+  listModelsFor(appId?: string): Array<{
     id: string;
     object: 'model';
     created: number;
     owned_by: string;
   }> {
-    return this.providers
+    const app = appId ? this.apps.find(appId) : null;
+    return this.listModels(app);
+  }
+
+  listModels(app?: AppResponse | null): Array<{
+    id: string;
+    object: 'model';
+    created: number;
+    owned_by: string;
+  }> {
+    const models = this.providers
       .listModels()
       .map((model) => ({ created: 0, ...model }));
+    if (!app) return models;
+    const visible = new Set(
+      this.apps.visibleModels(
+        app,
+        models.map((model) => model.id),
+      ),
+    );
+    return models.filter((model) => visible.has(model.id));
   }
 
   async chat(
@@ -184,6 +204,8 @@ export class OpenAiGatewayService {
       model: dto.model,
       stream: dto.stream,
       maxTokens: dto.max_completion_tokens ?? dto.max_tokens,
+      structuredOutput: dto.response_format !== undefined,
+      toolCalling: dto.tools !== undefined || dto.tool_choice !== undefined,
     });
     const conversation = this.conversation(
       conversationId(dto, conversationIdHeader),
@@ -256,6 +278,8 @@ export class OpenAiGatewayService {
       model: dto.model,
       stream: true,
       maxTokens: dto.max_completion_tokens ?? dto.max_tokens,
+      structuredOutput: dto.response_format !== undefined,
+      toolCalling: dto.tools !== undefined || dto.tool_choice !== undefined,
     });
     const conversation = this.conversation(
       conversationId(dto, conversationIdHeader),
@@ -475,9 +499,16 @@ export class OpenAiGatewayService {
     policy: EffectivePolicy,
   ): Promise<Map<string, RecognizerResult[]>> {
     const results = new Map<string, RecognizerResult[]>();
-    const requested = app?.nerBackends?.length
-      ? app.nerBackends
-      : (this.ner?.backends ?? []);
+    const { requested, enabled } = requestedNerBackends(
+      app,
+      this.ner?.backends ?? [],
+    );
+    if (!enabled) {
+      // No async NER will run; a mandatory-coverage policy must fail closed
+      // instead of silently degrading to regex-only detection.
+      assertDetectionCoverage(policy, requested, 0);
+      return results;
+    }
     if (!this.ner) {
       // Without a coordinator no NER can run. A request that asks for NER
       // backends must fail closed instead of silently running regex-only.
@@ -493,7 +524,7 @@ export class OpenAiGatewayService {
       if (!text.trim()) continue;
       const report = await this.ner.analyzeDetailed(
         text,
-        app?.nerBackends,
+        requested,
         this.nerModels?.current,
       );
       failures += report.failures.length;

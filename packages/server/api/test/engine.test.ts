@@ -123,3 +123,57 @@ test('redact is irreversible and retains no reverse mapping', () => {
   );
   assert.equal(restored, result.anonymizedText, 'nothing can be restored');
 });
+
+test('detection carries real detector provenance, never a guess', () => {
+  const entities = engine.detect('Email rahul@example.com');
+  const email = entities.find(
+    (entity) => entity.entityType === 'EMAIL_ADDRESS',
+  );
+  assert.ok(email);
+  assert.ok(email.recognizer);
+  assert.equal(email.detectorCategory, 'pattern');
+  assert.ok(Array.isArray(email.sources) && email.sources.length > 0);
+  assert.equal(email.sources?.[0].recognizer, email.recognizer);
+
+  const withNer = engine.detect('Tobias Klein', {
+    additionalResults: [
+      {
+        entityType: 'PERSON',
+        start: 0,
+        end: 12,
+        score: 0.99,
+        recognizer: 'TransformersNerRecognizer',
+        metadata: { model: 'Xenova/bert-base-NER', revision: 'abc' },
+      },
+    ],
+  });
+  const person = withNer.find((entity) => entity.entityType === 'PERSON');
+  assert.ok(person);
+  // The deterministic recognizer may win the span; NER provenance must still
+  // be preserved among the fused sources.
+  const nerSource = person.sources?.find(
+    (source) => source.recognizer === 'TransformersNerRecognizer',
+  );
+  assert.ok(nerSource);
+  assert.equal(nerSource.model, 'Xenova/bert-base-NER');
+  assert.equal(nerSource.revision, 'abc');
+});
+
+test('detectors cannot re-anonymize an already-issued placeholder', () => {
+  const token = '{{PII_ns_PERSON_1}}';
+  const text = `Contact ${token}`;
+  const start = text.indexOf('PERSON');
+  const entities = engine.detect(text, {
+    allowList: [token],
+    additionalResults: [
+      {
+        entityType: 'PERSON',
+        start,
+        end: start + 'PERSON'.length,
+        score: 0.99,
+        recognizer: 'TransformersNerRecognizer',
+      },
+    ],
+  });
+  assert.equal(entities.length, 0);
+});

@@ -15,6 +15,8 @@ export interface ApiKeyRecord {
   expiresAt: number | null;
   /** `['*']` = full role access; otherwise deny-by-default endpoint scopes. */
   scopes: string[];
+  /** Tenant the key belongs to (set for application-scoped credentials). */
+  projectId: string | null;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -27,8 +29,9 @@ interface ApiKeyRow extends Omit<ApiKeyRecord, 'scopes'> {
 
 const SELECT_API_KEY = `
   SELECT id, name, prefix, role, key_hash AS keyHash, app_id AS appId,
-         expires_at AS expiresAt, scopes, created_at AS createdAt,
-         last_used_at AS lastUsedAt, revoked_at AS revokedAt
+         expires_at AS expiresAt, scopes, project_id AS projectId,
+         created_at AS createdAt, last_used_at AS lastUsedAt,
+         revoked_at AS revokedAt
   FROM api_keys`;
 
 @Injectable()
@@ -71,6 +74,7 @@ export class ApiKeysRepository {
     appId?: string | null;
     expiresAt?: number | null;
     scopes?: string[];
+    projectId?: string | null;
   }): ApiKeyRecord {
     const record: ApiKeyRecord = {
       id: randomUUID(),
@@ -80,6 +84,7 @@ export class ApiKeysRepository {
       appId: input.appId ?? null,
       expiresAt: input.expiresAt ?? null,
       scopes: input.scopes?.length ? [...input.scopes] : ['*'],
+      projectId: input.projectId ?? null,
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
       revokedAt: null,
@@ -87,8 +92,10 @@ export class ApiKeysRepository {
     this.database.db
       .prepare(
         `INSERT INTO api_keys
-           (id, name, key_hash, prefix, role, app_id, expires_at, scopes, created_at)
-         VALUES (@id, @name, @keyHash, @prefix, @role, @appId, @expiresAt, @scopes, @createdAt)`,
+           (id, name, key_hash, prefix, role, app_id, expires_at, scopes,
+            project_id, created_at)
+         VALUES (@id, @name, @keyHash, @prefix, @role, @appId, @expiresAt, @scopes,
+                 @projectId, @createdAt)`,
       )
       .run({
         ...record,

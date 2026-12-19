@@ -540,6 +540,45 @@ test('application lifecycle and model allow-list are enforced by the gateway', a
     }
   }, /Streaming is disabled/);
 
+  // Structured outputs and tool calling can be turned off per application.
+  apps.updateSettings(
+    app.appId,
+    { structuredOutputs: false, toolCalling: false, restoreEnabled: false },
+    'tester',
+  );
+  await assert.rejects(
+    () =>
+      gateway.chat(
+        request({ response_format: { type: 'json_object' } }),
+        app.appId,
+        'runtime-5',
+      ),
+    /Structured outputs are disabled/,
+  );
+  await assert.rejects(
+    () =>
+      gateway.chat(
+        request({
+          tools: [{ type: 'function', function: { name: 'x' } }] as never,
+        }),
+        app.appId,
+        'runtime-6',
+      ),
+    /Tool calling is disabled/,
+  );
+  const unrestored = await gateway.chat(
+    request({
+      messages: [{ role: 'user', content: 'Rahul Sharma' }],
+      tools: undefined,
+    }),
+    app.appId,
+    'runtime-7',
+  );
+  assert.ok(
+    !(unrestored.choices?.[0]?.message?.content ?? '').includes('Rahul Sharma'),
+    'restoration disabled must keep placeholders',
+  );
+
   // Disabled application: no processing at all.
   apps.setLifecycle(app.appId, 'disable', 'tester');
   await assert.rejects(

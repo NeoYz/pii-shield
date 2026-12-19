@@ -159,6 +159,7 @@ export class AuthService {
         expiresAt: stored.expiresAt,
         appId: stored.appId,
         scopes: stored.scopes,
+        projectId: stored.projectId,
       };
     }
 

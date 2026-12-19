@@ -17,6 +17,8 @@ export interface Principal {
   appId?: string | null;
   /** API-key scopes; undefined for user tokens. */
   scopes?: string[];
+  /** Tenant fixed by an application-scoped API key. */
+  projectId?: string | null;
 }
 
 export interface AuthenticatedRequest {

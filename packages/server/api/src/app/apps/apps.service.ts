@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -12,6 +14,8 @@ import { AppsRepository, AppConfigDocument } from './apps.repository';
 import {
   AppConfigDocumentDto,
   AppResponse,
+  DEFAULT_APP_SETTINGS,
+  SECURE_DRAFT_SETTINGS,
   AppSettings,
   AppStatus,
   AuditQueryDto,
@@ -27,12 +31,20 @@ import {
   UpdateApplicationDto,
   ValidateConfigurationDto,
 } from './apps.dto';
-import { AuditService } from '../audit/audit.service';
-import { DEFAULT_STRATEGIES, STRATEGIES } from '@pii-shield/core';
+import { AuditAction, AuditService } from '../audit/audit.service';
+import {
+  DEFAULT_STRATEGIES,
+  STRATEGIES,
+  TenantContext,
+} from '@pii-shield/core';
 import { TelemetryService } from '../telemetry/telemetry.service';
 import { NerCoordinator } from '../pii/recognizers/ner-coordinator';
 import { ApiKeysService } from '../auth/api-keys.service';
 import { ApiKeyRecord } from '../auth/api-keys.repository';
+import { PiiService } from '../pii/pii.service';
+import { ProviderRegistry } from '../gateway/provider-registry';
+import { PolicyService } from '../policy/policy.service';
+import { requestedNerBackends } from '../policy/privacy-pipeline';
 import {
   APPLICATION_TEMPLATES,
   ApplicationTemplate,
@@ -84,6 +96,11 @@ export class AppsService {
     telemetry: TelemetryService,
     @Optional() private readonly ner?: NerCoordinator,
     @Optional() private readonly apiKeys?: ApiKeysService,
+    @Optional() private readonly pii?: PiiService,
+    @Optional() private readonly providers?: ProviderRegistry,
+    @Optional()
+    @Inject(forwardRef(() => PolicyService))
+    private readonly policies?: PolicyService,
   ) {
     telemetry.setAppCountProvider(() => this.repository.count());
   }
@@ -158,18 +175,15 @@ export class AppsService {
         `Unknown application template '${dto.templateId}'.`,
       );
     }
+    const secureDraft =
+      status === 'draft' && (dto.environment ?? 'production') === 'production';
     const base: Partial<AppConfigDocument> = {
       strategies: template
         ? { ...template.strategies }
         : { ...DEFAULT_STRATEGIES },
       settings: {
-        languages: [],
-        allowedModels: [],
-        streamingEnabled: true,
-        structuredOutputs: true,
-        toolCalling: true,
-        restoreEnabled: true,
-        loggingEnabled: true,
+        ...DEFAULT_APP_SETTINGS,
+        ...(secureDraft ? SECURE_DRAFT_SETTINGS : {}),
         ...(template
           ? {
               restoreEnabled: template.restorationRestrictions.restoreEnabled,
@@ -268,6 +282,14 @@ export class AppsService {
           errors: validation.errors,
         });
       }
+      if (
+        app.settings.modelAccess === 'allowlist' &&
+        app.settings.allowedModels.length === 0
+      ) {
+        throw new BadRequestException(
+          'Application is in allowlist model mode without any allowed model. Configure models or set modelAccess=deny explicitly.',
+        );
+      }
     }
     const target = ACTION_TARGET[action];
     const updated = this.repository.setLifecycle(appId, target, actor);
@@ -354,43 +376,99 @@ export class AppsService {
   /* Configuration                                                      */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * The single configuration mutation pipeline. Every runtime-affecting
+   * change (legacy field endpoints included) is validated, checked against
+   * the active version, persisted as an immutable snapshot and audited.
+   */
+  private applyConfigurationSnapshot(input: {
+    appId: string;
+    actor: string;
+    changes: Partial<AppConfigDocument>;
+    expectedVersion?: number;
+    auditAction: AuditAction;
+    auditSummary: (app: AppResponse) => Record<string, unknown>;
+    comment?: string;
+  }): AppResponse {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const app = this.get(input.appId);
+      if (
+        input.expectedVersion !== undefined &&
+        app.configVersion !== input.expectedVersion
+      ) {
+        throw new ConflictException(
+          'The application configuration changed since it was loaded; reload and retry.',
+        );
+      }
+      const candidate = mergeConfiguration(this.document(app), input.changes);
+      const validation = this.validateConfiguration(input.appId, {
+        config: candidate,
+      });
+      if (!validation.valid) {
+        throw new BadRequestException({
+          message: 'Configuration is invalid.',
+          errors: validation.errors,
+        });
+      }
+      const result = this.repository.publish({
+        appId: input.appId,
+        expectedVersion: app.configVersion,
+        document: validation.effective,
+        actor: input.actor,
+        comment: input.comment,
+      });
+      if (result.ok) {
+        this.audit.record(
+          input.auditAction,
+          input.appId,
+          result.app.appName,
+          input.auditSummary(result.app),
+          input.actor,
+        );
+        return result.app;
+      }
+      // A concurrent writer won between read and update; retry only when the
+      // caller did not pin a version.
+      if (input.expectedVersion !== undefined) break;
+    }
+    throw new ConflictException(
+      'The application configuration changed concurrently; reload and retry.',
+    );
+  }
+
   updateConfig(
     appId: string,
     dto: UpdateAppConfigDto,
     actor: string,
   ): AppResponse {
-    const app = this.repository.updateConfig(
+    const app = this.get(appId);
+    return this.applyConfigurationSnapshot({
       appId,
-      dto.entityType,
-      dto.strategy,
       actor,
-    );
-    if (!app) throw new NotFoundException(`Application '${appId}' not found.`);
-    this.audit.record(
-      'CONFIG_UPDATED',
-      appId,
-      app.appName,
-      {
+      changes: {
+        strategies: { ...app.config, [dto.entityType]: dto.strategy },
+      },
+      auditAction: 'CONFIG_UPDATED',
+      auditSummary: (updated) => ({
         entityType: dto.entityType,
         strategy: dto.strategy,
-        configVersion: app.configVersion,
-      },
-      actor,
-    );
-    return app;
+        configVersion: updated.configVersion,
+      }),
+    });
   }
 
   setAllowList(appId: string, allowList: string[], actor: string): AppResponse {
-    const app = this.repository.setAllowList(appId, allowList);
-    if (!app) throw new NotFoundException(`Application '${appId}' not found.`);
-    this.audit.record(
-      'ALLOW_LIST_UPDATED',
+    return this.applyConfigurationSnapshot({
       appId,
-      app.appName,
-      { allowList, configVersion: app.configVersion },
       actor,
-    );
-    return app;
+      changes: { allowList },
+      auditAction: 'ALLOW_LIST_UPDATED',
+      // Never record the values themselves: they may be names or other PII.
+      auditSummary: (updated) => ({
+        entries: allowList.length,
+        configVersion: updated.configVersion,
+      }),
+    });
   }
 
   setEntityTypeAllowList(
@@ -398,16 +476,16 @@ export class AppsService {
     list: string[],
     actor: string,
   ): AppResponse {
-    const app = this.repository.setEntityTypeAllowList(appId, list);
-    if (!app) throw new NotFoundException(`Application '${appId}' not found.`);
-    this.audit.record(
-      'ENTITY_TYPE_ALLOW_LIST_UPDATED',
+    return this.applyConfigurationSnapshot({
       appId,
-      app.appName,
-      { list, configVersion: app.configVersion },
       actor,
-    );
-    return app;
+      changes: { entityTypeAllowList: list },
+      auditAction: 'ENTITY_TYPE_ALLOW_LIST_UPDATED',
+      auditSummary: (updated) => ({
+        entityTypes: [...list].sort(),
+        configVersion: updated.configVersion,
+      }),
+    });
   }
 
   setEntityKeywordAllowList(
@@ -415,16 +493,20 @@ export class AppsService {
     list: Record<string, string[]>,
     actor: string,
   ): AppResponse {
-    const app = this.repository.setEntityKeywordAllowList(appId, list);
-    if (!app) throw new NotFoundException(`Application '${appId}' not found.`);
-    this.audit.record(
-      'ENTITY_KEYWORD_ALLOW_LIST_UPDATED',
+    return this.applyConfigurationSnapshot({
       appId,
-      app.appName,
-      { entityKeywordAllowList: list, configVersion: app.configVersion },
       actor,
-    );
-    return app;
+      changes: { entityKeywordAllowList: list },
+      auditAction: 'ENTITY_KEYWORD_ALLOW_LIST_UPDATED',
+      auditSummary: (updated) => ({
+        entityTypes: Object.keys(list).sort(),
+        entries: Object.values(list).reduce(
+          (total, values) => total + values.length,
+          0,
+        ),
+        configVersion: updated.configVersion,
+      }),
+    });
   }
 
   setNerBackends(
@@ -432,16 +514,16 @@ export class AppsService {
     backends: string[],
     actor: string,
   ): AppResponse {
-    const app = this.repository.setNerBackends(appId, backends);
-    if (!app) throw new NotFoundException(`Application '${appId}' not found.`);
-    this.audit.record(
-      'NER_BACKENDS_UPDATED',
+    return this.applyConfigurationSnapshot({
       appId,
-      app.appName,
-      { nerBackends: backends, configVersion: app.configVersion },
       actor,
-    );
-    return app;
+      changes: { nerBackends: backends },
+      auditAction: 'NER_BACKENDS_UPDATED',
+      auditSummary: (updated) => ({
+        nerBackends: [...backends].sort(),
+        configVersion: updated.configVersion,
+      }),
+    });
   }
 
   updateSettings(
@@ -449,16 +531,17 @@ export class AppsService {
     settings: Partial<AppSettings>,
     actor: string,
   ): AppResponse {
-    const app = this.repository.setSettings(appId, settings, actor);
-    if (!app) throw new NotFoundException(`Application '${appId}' not found.`);
-    this.audit.record(
-      'APP_SETTINGS_UPDATED',
+    const app = this.get(appId);
+    return this.applyConfigurationSnapshot({
       appId,
-      app.appName,
-      { fields: Object.keys(settings), configVersion: app.configVersion },
       actor,
-    );
-    return app;
+      changes: { settings: { ...app.settings, ...settings } },
+      auditAction: 'APP_SETTINGS_UPDATED',
+      auditSummary: (updated) => ({
+        fields: Object.keys(settings).sort(),
+        configVersion: updated.configVersion,
+      }),
+    });
   }
 
   getAllowList(appId: string) {
@@ -534,6 +617,44 @@ export class AppsService {
       }
     }
     const settings = document.settings;
+
+    // Entity taxonomy: custom recognizers can extend it at runtime, so an
+    // unknown type is a warning rather than a hard rejection.
+    const supported = new Set(this.pii?.supportedEntities ?? []);
+    if (supported.size) {
+      for (const entity of Object.keys(document.strategies)) {
+        if (!supported.has(entity)) {
+          warnings.push({
+            field: `strategies.${entity}`,
+            message: `Entity type '${entity}' is not in the current taxonomy (a custom recognizer may add it).`,
+          });
+        }
+      }
+    }
+
+    // Model references are checked against the real provider registry.
+    const catalog = this.providers?.listModels().map((model) => model.id) ?? [];
+    if (catalog.length) {
+      for (const model of settings.allowedModels) {
+        if (!catalog.includes(model)) {
+          errors.push({
+            field: 'settings.allowedModels',
+            message: `Model '${model}' is not advertised by the deployment.`,
+          });
+        }
+      }
+      if (settings.defaultModel && !catalog.includes(settings.defaultModel)) {
+        errors.push({
+          field: 'settings.defaultModel',
+          message: `Default model '${settings.defaultModel}' is not advertised by the deployment.`,
+        });
+      }
+    } else if (settings.allowedModels.length) {
+      warnings.push({
+        field: 'settings.allowedModels',
+        message: 'The provider catalog is unavailable in this context.',
+      });
+    }
     if (
       settings.defaultModel &&
       settings.allowedModels.length &&
@@ -544,36 +665,136 @@ export class AppsService {
         message: 'Default model must be part of allowedModels.',
       });
     }
-    if (settings.allowedModels.length) {
-      warnings.push({
-        field: 'settings.allowedModels',
-        message:
-          'Model availability is validated at runtime by the provider registry.',
-      });
-    }
     if (
-      settings.languages.some(
-        (language) => !/^[a-z]{2}(-[A-Za-z]{2,})?$/.test(language),
-      )
+      settings.modelAccess === 'allowlist' &&
+      !settings.allowedModels.length
     ) {
       warnings.push({
-        field: 'settings.languages',
-        message: 'Use BCP-47 language tags (e.g. en, fa, ar).',
+        field: 'settings.modelAccess',
+        message:
+          'Allowlist mode with no models denies every model request (deny-all by design).',
       });
     }
-    if (!settings.restoreEnabled) {
+    if (settings.modelAccess === 'deny') {
+      warnings.push({
+        field: 'settings.modelAccess',
+        message: 'Every model request will be rejected (explicit deny-all).',
+      });
+    }
+
+    // Detector configuration against real readiness.
+    const policy = this.policies?.effectiveForRequest({ appId });
+    const { requested, enabled } = requestedNerBackends(
+      { nerBackends: document.nerBackends, settings },
+      this.ner?.backends ?? [],
+    );
+    const readiness = new Map(
+      this.backendReadiness().map((backend) => [backend.id, backend]),
+    );
+    const requiredCoverage = policy?.minimumDetectionCoverage ?? 0;
+    for (const backend of requested) {
+      const state = readiness.get(backend);
+      const status = state?.status ?? 'not configured';
+      if (status !== 'ready') {
+        const issue = {
+          field: 'nerBackends',
+          message: `Backend '${backend}' is ${status}, not verified ready.`,
+        };
+        if (requiredCoverage > 0) errors.push(issue);
+        else warnings.push(issue);
+      }
+    }
+    if (requiredCoverage > 0) {
+      if (!enabled) {
+        errors.push({
+          field: 'nerBackends',
+          message:
+            'The effective policy requires detection coverage but no NER backend would run.',
+        });
+      }
+    } else if (
+      settings.nerMode === 'restricted' &&
+      !document.nerBackends.length
+    ) {
+      warnings.push({
+        field: 'nerBackends',
+        message:
+          'Restricted detector mode with no backends = regex-only detection.',
+      });
+    }
+    if (settings.nerMode === 'disabled') {
+      warnings.push({
+        field: 'settings.nerMode',
+        message: 'Async NER is explicitly disabled for this application.',
+      });
+    }
+
+    // Retention can only be shortened by a parent policy.
+    if (
+      policy?.maxRetentionSeconds !== undefined &&
+      settings.retentionSeconds !== undefined &&
+      settings.retentionSeconds > policy.maxRetentionSeconds
+    ) {
+      errors.push({
+        field: 'settings.retentionSeconds',
+        message: `Retention ${settings.retentionSeconds}s exceeds the parent policy limit ${policy.maxRetentionSeconds}s.`,
+      });
+    }
+
+    // Restoration is a policy intersection too.
+    if (settings.restoreEnabled) {
+      if (policy?.restoreRoles && policy.restoreRoles.length === 0) {
+        warnings.push({
+          field: 'settings.restoreEnabled',
+          message:
+            'The effective policy allows no project role to restore PII.',
+        });
+      }
+    } else {
       warnings.push({
         field: 'settings.restoreEnabled',
         message:
           'Restoration is disabled: /deanonymize and tool-argument restoration will be refused.',
       });
     }
-    for (const backend of this.detectorStatus(app).filter(
-      (detector) => detector.configured && !detector.available,
-    )) {
+    if (!settings.toolCalling && settings.restoreEnabled) {
       warnings.push({
-        field: 'nerBackends',
-        message: `Backend '${backend.id}' is configured but ${backend.state}.`,
+        field: 'settings.toolCalling',
+        message:
+          'Tool calling is disabled, so tool-argument restoration cannot be used.',
+      });
+    }
+
+    // Allow-list entries outside a parent allow-list are ignored at runtime.
+    if (policy?.allowList !== undefined) {
+      const parent = new Set(
+        policy.allowList.map((entry) => entry.toLowerCase()),
+      );
+      for (const entry of document.allowList) {
+        if (!parent.has(entry.toLowerCase())) {
+          warnings.push({
+            field: 'allowList',
+            message: `Entry '${entry}' is outside the parent policy allow-list and will be ignored.`,
+          });
+        }
+      }
+    }
+    if (policy?.entityTypeAllowList !== undefined) {
+      const parent = new Set(policy.entityTypeAllowList);
+      for (const entity of document.entityTypeAllowList) {
+        if (!parent.has(entity)) {
+          warnings.push({
+            field: 'entityTypeAllowList',
+            message: `Entity type '${entity}' is outside the parent policy allow-list and will be ignored.`,
+          });
+        }
+      }
+    }
+    if (settings.languages.length === 0) {
+      warnings.push({
+        field: 'settings.languages',
+        message:
+          'No expected languages configured; detection is language-agnostic but NER quality varies.',
       });
     }
 
@@ -618,13 +839,119 @@ export class AppsService {
       {
         version: result.version,
         previousVersion: dto.expectedVersion,
-        comment: dto.comment ?? '',
+        // Free text is never written to the audit log.
+        commentPresent: Boolean(dto.comment),
         nerBackends: result.app.nerBackends,
         entities: Object.keys(result.app.config).length,
       },
       actor,
     );
     return result.app;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Draft lifecycle                                                    */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Save a draft without touching the active configuration. Drafts live in
+   * `app_config_versions` (status `draft`) and are never read by the runtime,
+   * so live requests keep a consistent active snapshot.
+   */
+  saveDraft(appId: string, dto: ValidateConfigurationDto, actor: string) {
+    const app = this.get(appId);
+    const candidate = mergeConfiguration(this.document(app), {
+      ...(dto.config?.strategies ? { strategies: dto.config.strategies } : {}),
+      ...(dto.config?.allowList ? { allowList: dto.config.allowList } : {}),
+      ...(dto.config?.entityTypeAllowList
+        ? { entityTypeAllowList: dto.config.entityTypeAllowList }
+        : {}),
+      ...(dto.config?.entityKeywordAllowList
+        ? { entityKeywordAllowList: dto.config.entityKeywordAllowList }
+        : {}),
+      ...(dto.config?.nerBackends
+        ? { nerBackends: dto.config.nerBackends }
+        : {}),
+      ...(dto.config?.settings
+        ? { settings: { ...app.settings, ...dto.config.settings } }
+        : {}),
+    });
+    const validation = this.validateConfiguration(appId, { config: candidate });
+    if (!validation.valid) {
+      throw new BadRequestException({
+        message: 'Draft configuration is invalid.',
+        errors: validation.errors,
+      });
+    }
+    const draft = this.repository.saveDraft({
+      appId,
+      version: app.configVersion + 1,
+      document: validation.effective,
+      actor,
+    });
+    this.audit.record(
+      'APP_CONFIG_DRAFT_SAVED',
+      appId,
+      app.appName,
+      {
+        version: draft.version,
+        fields: Object.keys(dto.config ?? {}).sort(),
+      },
+      actor,
+    );
+    return {
+      draft,
+      diff: diffConfiguration(this.document(app), validation.effective),
+    };
+  }
+
+  getDraft(appId: string) {
+    const app = this.get(appId);
+    const draft = this.repository.getDraft(appId);
+    return {
+      appId,
+      activeVersion: app.configVersion,
+      active: this.document(app),
+      draft: draft?.document ?? null,
+      draftVersion: draft?.version ?? null,
+      updatedAt: draft?.createdAt ?? null,
+      diff: draft ? diffConfiguration(this.document(app), draft.document) : [],
+    };
+  }
+
+  discardDraft(appId: string, actor: string): void {
+    const app = this.get(appId);
+    const discarded = this.repository.discardDraft(appId);
+    if (!discarded) {
+      throw new NotFoundException('There is no draft to discard.');
+    }
+    this.audit.record(
+      'APP_CONFIG_DRAFT_DISCARDED',
+      appId,
+      app.appName,
+      { version: app.configVersion + 1 },
+      actor,
+    );
+  }
+
+  publishDraft(
+    appId: string,
+    expectedVersion: number,
+    actor: string,
+  ): AppResponse {
+    const draft = this.repository.getDraft(appId);
+    if (!draft) throw new NotFoundException('There is no draft to publish.');
+    return this.applyConfigurationSnapshot({
+      appId,
+      actor,
+      changes: draft.document,
+      expectedVersion,
+      auditAction: 'APP_CONFIG_PUBLISHED',
+      auditSummary: (app) => ({
+        version: app.configVersion,
+        fromDraft: true,
+      }),
+    });
   }
 
   listVersions(appId: string) {
@@ -745,15 +1072,13 @@ export class AppsService {
       stream?: boolean;
       maxTokens?: number;
       restoration?: boolean;
+      structuredOutput?: boolean;
+      toolCalling?: boolean;
     },
   ): void {
     if (!app) return;
     const settings = app.settings;
-    if (
-      request.model &&
-      settings.allowedModels.length &&
-      !settings.allowedModels.includes(request.model)
-    ) {
+    if (request.model && !this.modelAllowed(app, request.model)) {
       throw new ForbiddenException(
         `Model '${request.model}' is not allowed for this application.`,
       );
@@ -768,6 +1093,16 @@ export class AppsService {
         'Restoration is disabled for this application.',
       );
     }
+    if (request.structuredOutput && !settings.structuredOutputs) {
+      throw new ForbiddenException(
+        'Structured outputs are disabled for this application.',
+      );
+    }
+    if (request.toolCalling && !settings.toolCalling) {
+      throw new ForbiddenException(
+        'Tool calling is disabled for this application.',
+      );
+    }
     if (
       request.maxTokens !== undefined &&
       settings.maxOutputTokens !== undefined &&
@@ -777,6 +1112,24 @@ export class AppsService {
         `Requested max tokens ${request.maxTokens} exceed the application limit ${settings.maxOutputTokens}.`,
       );
     }
+  }
+
+  /** Whether one model may be used under the application's access mode. */
+  modelAllowed(app: AppResponse | null, model: string): boolean {
+    if (!app) return true;
+    const settings = app.settings;
+    const mode = settings.modelAccess ?? 'inherit';
+    if (mode === 'deny') return false;
+    if (mode === 'allowlist') return settings.allowedModels.includes(model);
+    return (
+      settings.allowedModels.length === 0 ||
+      settings.allowedModels.includes(model)
+    );
+  }
+
+  /** Filter an advertised model catalog for one application. */
+  visibleModels(app: AppResponse | null, models: string[]): string[] {
+    return models.filter((model) => this.modelAllowed(app, model));
   }
 
   /** Application output-token cap (or undefined when unlimited). */
@@ -815,6 +1168,7 @@ export class AppsService {
           ? Math.floor(Date.now() / 1000) + dto.expiresInDays * 86_400
           : null,
       scopes: dto.scopes,
+      projectId: new TenantContext().projectId,
     });
     this.audit.record(
       'APP_CREDENTIAL_CREATED',
@@ -993,4 +1347,77 @@ export class AppsService {
         .slice(0, 40) || 'app';
     return `${base}-${randomUUID().slice(0, 8)}`;
   }
+}
+
+/** Merge a partial configuration document over the active snapshot. */
+export function mergeConfiguration(
+  base: AppConfigDocument,
+  changes: Partial<AppConfigDocument>,
+): AppConfigDocument {
+  return {
+    strategies: changes.strategies
+      ? { ...changes.strategies }
+      : base.strategies,
+    allowList: changes.allowList ?? base.allowList,
+    entityTypeAllowList:
+      changes.entityTypeAllowList ?? base.entityTypeAllowList,
+    entityKeywordAllowList:
+      changes.entityKeywordAllowList ?? base.entityKeywordAllowList,
+    nerBackends: changes.nerBackends ?? base.nerBackends,
+    settings: { ...base.settings, ...(changes.settings ?? {}) },
+  };
+}
+
+export interface ConfigurationChange {
+  path: string;
+  before: unknown;
+  after: unknown;
+}
+
+/**
+ * Structural diff of two configuration documents. Arrays are compared as a
+ * whole (a change to one allow-list entry shows the complete new list); the
+ * response is admin-only and never written to the audit log.
+ */
+export function diffConfiguration(
+  before: AppConfigDocument,
+  after: AppConfigDocument,
+): ConfigurationChange[] {
+  const changes: ConfigurationChange[] = [];
+  const walk = (prefix: string, left: unknown, right: unknown): void => {
+    const leftJson = JSON.stringify(left);
+    const rightJson = JSON.stringify(right);
+    if (leftJson === rightJson) return;
+    const bothObjects =
+      left &&
+      right &&
+      typeof left === 'object' &&
+      typeof right === 'object' &&
+      !Array.isArray(left) &&
+      !Array.isArray(right);
+    if (!bothObjects) {
+      changes.push({ path: prefix, before: left, after: right });
+      return;
+    }
+    const keys = new Set([
+      ...Object.keys(left as Record<string, unknown>),
+      ...Object.keys(right as Record<string, unknown>),
+    ]);
+    for (const key of [...keys].sort()) {
+      walk(
+        prefix ? `${prefix}.${key}` : key,
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key],
+      );
+    }
+  };
+  walk('', before, after);
+  return changes;
+}
+
+/** Clamp a rotation grace period to a finite 0..7 day integer. */
+export function boundedGraceSeconds(raw: string | number | undefined): number {
+  const value = Number(raw ?? 86_400);
+  if (!Number.isFinite(value)) return 86_400;
+  return Math.min(Math.max(Math.floor(value), 0), 604_800);
 }

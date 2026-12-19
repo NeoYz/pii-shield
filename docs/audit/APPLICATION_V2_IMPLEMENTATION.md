@@ -142,3 +142,25 @@ columns). Existing rows get defaults (`active`, `production`, `general`,
 - `app_config_versions` is SQLite-only like the rest of the metadata.
 - The Playground entity "source" column is a heuristic based on entity type
   (the detection response does not carry the recognizer name).
+
+---
+
+## V2.1 update (2026-12-19, baseline `59ea29b`)
+
+See `APPLICATION_V2_1_AUDIT.md` for the full gap analysis. Summary:
+
+- One configuration mutation pipeline for every legacy and new endpoint
+  (validate -> parent policy -> optimistic concurrency -> immutable snapshot ->
+  audit). Direct repository mutators were removed.
+- Initial v1 snapshot on creation and migration `0021` for existing apps;
+  draft save/get/diff/discard/publish; rollback revalidation.
+- Secure defaults for new production drafts plus explicit `modelAccess` and
+  `nerMode` semantics.
+- Candidate validation against the entity taxonomy, real model catalog, NER
+  readiness/coverage, retention and parent policy.
+- Runtime enforcement extended to structured outputs, tool calling, detector
+  mode and retention; matrix in `APPLICATION_RUNTIME_ENFORCEMENT.md`.
+- Audit no longer stores allow-list values, keywords or comments.
+- Real detector provenance and policy actions/simulation in the playground.
+- Application-scoped official SDK + real NER E2E (`APPLICATION_SCOPED_E2E.md`).
+- Application-scoped credentials now carry their project (migration `0022`).

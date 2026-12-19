@@ -340,7 +340,12 @@ test('conversation state is isolated between conversation ids', async () => {
     },
     { headers: { 'X-Conversation-Id': 'sdk-conversation-b' } },
   );
-  assert.equal(second.choices[0].message.content, placeholder);
+  // The token may be re-anonymized in the other conversation, but it must
+  // never resolve to the first conversation's PII.
+  assert.ok(
+    !(second.choices[0].message.content ?? '').includes(PII.person),
+    JSON.stringify({ content: second.choices[0].message.content, placeholder }),
+  );
 
   // ...while the original conversation can restore it.
   const third = await client.chat.completions.create(

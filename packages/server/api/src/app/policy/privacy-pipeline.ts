@@ -174,13 +174,37 @@ export function assertDetectionCoverage(
 ): void {
   const required = policy.minimumDetectionCoverage ?? 0;
   if (required <= 0) return;
-  if (!requestedBackends.length) return;
+  if (!requestedBackends.length) {
+    // Mandatory detection with no eligible detector is a failure, not
+    // 100% coverage of an empty set.
+    throw new ServiceUnavailableException(
+      'Required detection coverage cannot be met: no NER backend is available for this request.',
+    );
+  }
   const succeeded = Math.max(0, requestedBackends.length - failures);
   if (succeeded / requestedBackends.length < required) {
     throw new ServiceUnavailableException(
       `Required detection coverage not met (${succeeded}/${requestedBackends.length} backends healthy, policy requires ${(required * 100).toFixed(0)}%).`,
     );
   }
+}
+
+/**
+ * Backends that should run for one application, honouring the explicit
+ * detector mode instead of treating an empty list as implicit "everything".
+ */
+export function requestedNerBackends(
+  app: { nerBackends?: string[]; settings?: { nerMode?: string } } | null,
+  globallyEnabled: string[],
+): { requested: string[]; enabled: boolean } {
+  const mode = app?.settings?.nerMode ?? 'inherit';
+  if (mode === 'disabled') return { requested: [], enabled: false };
+  const configured = app?.nerBackends ?? [];
+  if (mode === 'restricted') {
+    return { requested: configured, enabled: configured.length > 0 };
+  }
+  const requested = configured.length ? configured : globallyEnabled;
+  return { requested, enabled: requested.length > 0 };
 }
 
 export interface PolicyEntity {

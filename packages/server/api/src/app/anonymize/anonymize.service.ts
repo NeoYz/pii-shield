@@ -22,6 +22,7 @@ import { PolicyService } from '../policy/policy.service';
 import { EffectivePolicy } from '../policy/policy-engine';
 import {
   assertDetectionCoverage,
+  requestedNerBackends,
   assertPolicyActions,
   buildPrivacyOptions,
   recognizersForPolicy,
@@ -86,11 +87,17 @@ export class AnonymizeService {
       options.placeholderNamespace = randomBytes(8).toString('hex');
       options.recognizers = this.recognizersFor(policy);
       const nerStarted = performance.now();
-      const ner = await this.ner.analyzeDetailed(
-        dto.text,
-        app?.nerBackends,
-        this.nerModels.current,
+      const { requested, enabled } = requestedNerBackends(
+        app,
+        this.ner.backends,
       );
+      const ner = enabled
+        ? await this.ner.analyzeDetailed(
+            dto.text,
+            requested,
+            this.nerModels.current,
+          )
+        : { results: [], failures: [] };
       this.telemetry.recordDetector(
         'async_ner',
         performance.now() - nerStarted,
@@ -118,7 +125,10 @@ export class AnonymizeService {
         entityMapping: result.entityMapping,
         hashMapping: result.hashMapping,
         encryptMapping: result.encryptMapping,
-        ttlSeconds: policy.maxRetentionSeconds,
+        ttlSeconds: retentionCap(
+          policy.maxRetentionSeconds,
+          app?.settings.retentionSeconds,
+        ),
       });
 
       span.setAttribute('pii.entities_found', result.entities.length);
@@ -172,11 +182,17 @@ export class AnonymizeService {
       const options = this.optionsFor(dto, app, policy);
       options.recognizers = this.recognizersFor(policy);
       const nerStarted = performance.now();
-      const ner = await this.ner.analyzeDetailed(
-        dto.text,
-        app?.nerBackends,
-        this.nerModels.current,
+      const { requested, enabled } = requestedNerBackends(
+        app,
+        this.ner.backends,
       );
+      const ner = enabled
+        ? await this.ner.analyzeDetailed(
+            dto.text,
+            requested,
+            this.nerModels.current,
+          )
+        : { results: [], failures: [] };
       this.telemetry.recordDetector(
         'async_ner',
         performance.now() - nerStarted,
@@ -312,4 +328,18 @@ export class AnonymizeService {
   ): void {
     assertPolicyActions(policy, entities);
   }
+}
+
+/**
+ * Effective session retention: the shortest non-zero cap from policy and the
+ * application. `undefined` = no per-request cap (the global TTL still applies).
+ */
+export function retentionCap(
+  policySeconds: number | undefined,
+  appSeconds: number | undefined,
+): number | undefined {
+  const values = [policySeconds, appSeconds].filter(
+    (value): value is number => typeof value === 'number' && value > 0,
+  );
+  return values.length ? Math.min(...values) : undefined;
 }

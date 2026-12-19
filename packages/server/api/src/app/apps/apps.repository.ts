@@ -181,6 +181,23 @@ export class AppsRepository {
         'SELECT app_id AS appId FROM apps WHERE slug = ? AND project_id = ?',
       )
       .get(input.slug, this.tenant.projectId) as { appId: string };
+    // Initial immutable snapshot: history is complete from version 1.
+    this.database.db
+      .prepare(
+        `INSERT INTO app_config_versions
+           (id, project_id, app_id, version, status, document, comment,
+            created_by, created_at, published_at)
+         VALUES (?, ?, ?, 1, 'published', ?, 'initial', ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        this.tenant.projectId,
+        created.appId,
+        JSON.stringify(document),
+        input.createdBy ?? '',
+        now,
+        now,
+      );
     return this.findById(created.appId) as AppResponse;
   }
 
@@ -246,97 +263,6 @@ export class AppsRepository {
     return result.changes > 0;
   }
 
-  /** Read-modify-write of one configuration field set (legacy endpoints). */
-  updateConfigFields(
-    appId: string,
-    fields: Partial<AppConfigDocument>,
-    actor: string,
-  ): AppResponse | null {
-    const app = this.findById(appId);
-    if (!app) return null;
-    const document: AppConfigDocument = {
-      strategies: fields.strategies ?? app.config,
-      allowList: fields.allowList ?? app.allowList,
-      entityTypeAllowList:
-        fields.entityTypeAllowList ?? app.entityTypeAllowList,
-      entityKeywordAllowList:
-        fields.entityKeywordAllowList ?? app.entityKeywordAllowList,
-      nerBackends: fields.nerBackends ?? app.nerBackends,
-      settings: fields.settings ?? app.settings,
-    };
-    this.database.db
-      .prepare(
-        `UPDATE apps SET config = @config, allow_list = @allowList,
-           entity_type_allow_list = @entityTypeAllowList,
-           entity_keyword_allow_list = @entityKeywordAllowList,
-           ner_backends = @nerBackends, settings = @settings,
-           config_version = config_version + 1,
-           updated_by = @actor, updated_at = @updatedAt
-         WHERE app_id = @appId AND project_id = @projectId`,
-      )
-      .run({
-        appId,
-        projectId: this.tenant.projectId,
-        config: JSON.stringify(document.strategies),
-        allowList: JSON.stringify(document.allowList),
-        entityTypeAllowList: JSON.stringify(document.entityTypeAllowList),
-        entityKeywordAllowList: JSON.stringify(document.entityKeywordAllowList),
-        nerBackends: JSON.stringify(document.nerBackends),
-        settings: JSON.stringify(document.settings),
-        actor,
-        updatedAt: new Date().toISOString(),
-      });
-    return this.findById(appId);
-  }
-
-  updateConfig(
-    appId: string,
-    entityType: string,
-    strategy: Strategy,
-    actor = '',
-  ): AppResponse | null {
-    const app = this.findById(appId);
-    if (!app) return null;
-    return this.updateConfigFields(
-      appId,
-      { strategies: { ...app.config, [entityType]: strategy } },
-      actor,
-    );
-  }
-
-  setAllowList(appId: string, allowList: string[]): AppResponse | null {
-    return this.updateConfigFields(appId, { allowList }, '');
-  }
-
-  setEntityTypeAllowList(appId: string, list: string[]): AppResponse | null {
-    return this.updateConfigFields(appId, { entityTypeAllowList: list }, '');
-  }
-
-  setEntityKeywordAllowList(
-    appId: string,
-    list: Record<string, string[]>,
-  ): AppResponse | null {
-    return this.updateConfigFields(appId, { entityKeywordAllowList: list }, '');
-  }
-
-  setNerBackends(appId: string, backends: string[]): AppResponse | null {
-    return this.updateConfigFields(appId, { nerBackends: backends }, '');
-  }
-
-  setSettings(
-    appId: string,
-    settings: Partial<AppSettings>,
-    actor: string,
-  ): AppResponse | null {
-    const app = this.findById(appId);
-    if (!app) return null;
-    return this.updateConfigFields(
-      appId,
-      { settings: { ...app.settings, ...settings } },
-      actor,
-    );
-  }
-
   /* ------------------------------------------------------------------ */
   /* Configuration versions                                             */
   /* ------------------------------------------------------------------ */
@@ -393,6 +319,11 @@ export class AppsRepository {
         .run(input.appId);
       this.database.db
         .prepare(
+          `DELETE FROM app_config_versions WHERE app_id = ? AND status = 'draft'`,
+        )
+        .run(input.appId);
+      this.database.db
+        .prepare(
           `INSERT INTO app_config_versions
              (id, project_id, app_id, version, status, document, comment,
               created_by, created_at, published_at)
@@ -445,6 +376,83 @@ export class AppsRepository {
       };
     });
     return run.immediate();
+  }
+
+  /** One draft per application, always one version ahead of the active one. */
+  saveDraft(input: {
+    appId: string;
+    version: number;
+    document: AppConfigDocument;
+    actor: string;
+  }): AppConfigVersionRecord {
+    const projectId = this.tenant.projectId;
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    const run = this.database.db.transaction(() => {
+      this.database.db
+        .prepare(
+          `DELETE FROM app_config_versions WHERE app_id = ? AND status = 'draft'`,
+        )
+        .run(input.appId);
+      this.database.db
+        .prepare(
+          `INSERT INTO app_config_versions
+             (id, project_id, app_id, version, status, document, comment,
+              created_by, created_at, published_at)
+           VALUES (?, ?, ?, ?, 'draft', ?, '', ?, ?, NULL)`,
+        )
+        .run(
+          id,
+          projectId,
+          input.appId,
+          input.version,
+          JSON.stringify(input.document),
+          input.actor,
+          now,
+        );
+    });
+    run.immediate();
+    return this.getVersionById(id) as AppConfigVersionRecord;
+  }
+
+  getDraft(appId: string): AppConfigVersionRecord | null {
+    const row = this.database.db
+      .prepare(
+        `SELECT id, app_id AS appId, version, status, document, comment,
+                created_by AS createdBy, created_at AS createdAt,
+                published_at AS publishedAt
+         FROM app_config_versions
+         WHERE app_id = ? AND project_id = ? AND status = 'draft'
+         ORDER BY version DESC LIMIT 1`,
+      )
+      .get(appId, this.tenant.projectId) as
+      | (Omit<AppConfigVersionRecord, 'document'> & { document: string })
+      | undefined;
+    return row ? toVersionRecord(row) : null;
+  }
+
+  discardDraft(appId: string): boolean {
+    return (
+      this.database.db
+        .prepare(
+          `DELETE FROM app_config_versions WHERE app_id = ? AND project_id = ? AND status = 'draft'`,
+        )
+        .run(appId, this.tenant.projectId).changes > 0
+    );
+  }
+
+  getVersionById(id: string): AppConfigVersionRecord | null {
+    const row = this.database.db
+      .prepare(
+        `SELECT id, app_id AS appId, version, status, document, comment,
+                created_by AS createdBy, created_at AS createdAt,
+                published_at AS publishedAt
+         FROM app_config_versions WHERE id = ? AND project_id = ?`,
+      )
+      .get(id, this.tenant.projectId) as
+      | (Omit<AppConfigVersionRecord, 'document'> & { document: string })
+      | undefined;
+    return row ? toVersionRecord(row) : null;
   }
 
   /** Application-scoped usage aggregates. Missing metrics are explicit. */
@@ -624,6 +632,18 @@ function toResponse(row: AppRow): AppResponse {
     updatedAt: row.updatedAt ?? row.createdAt,
     configVersion: row.configVersion,
     settings: { ...DEFAULT_APP_SETTINGS, ...settings },
+  };
+}
+
+function toVersionRecord(
+  row: Omit<AppConfigVersionRecord, 'document'> & { document: string },
+): AppConfigVersionRecord {
+  return {
+    ...row,
+    document: parseJson<AppConfigDocument>(
+      row.document,
+      {} as AppConfigDocument,
+    ),
   };
 }
 

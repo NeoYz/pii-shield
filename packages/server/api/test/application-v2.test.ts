@@ -17,6 +17,15 @@ import { NerCoordinator } from '../src/app/pii/recognizers/ner-coordinator';
 import { ApiKeysService } from '../src/app/auth/api-keys.service';
 import { ApiKeysRepository } from '../src/app/auth/api-keys.repository';
 
+/** Production drafts start locked down; configure model access first. */
+function activate(
+  service: AppsService,
+  appId: string,
+): ReturnType<AppsService['setLifecycle']> {
+  service.updateSettings(appId, { allowedModels: ['test-model'] }, 'tester');
+  return service.setLifecycle(appId, 'activate', 'tester');
+}
+
 function setup() {
   const db = new DatabaseService(
     new ConfigService({ DATABASE_PATH: ':memory:' }),
@@ -67,7 +76,7 @@ test('lifecycle transitions are enforced by the backend', () => {
     () => service.setLifecycle(app.appId, 'disable', 'tester'),
     ConflictException,
   );
-  const active = service.setLifecycle(app.appId, 'activate', 'tester');
+  const active = activate(service, app.appId);
   assert.equal(active.status, 'active');
   const disabled = service.setLifecycle(app.appId, 'disable', 'tester');
   assert.equal(disabled.status, 'disabled');
@@ -87,7 +96,7 @@ test('non-active applications cannot process traffic, but remain manageable', ()
   const app = service.create({ appName: 'Runtime' }, 'tester');
   assert.throws(() => service.find(app.appId), ForbiddenException);
   assert.equal(service.get(app.appId).status, 'draft');
-  service.setLifecycle(app.appId, 'activate', 'tester');
+  activate(service, app.appId);
   assert.equal(service.find(app.appId)?.appId, app.appId);
   service.setLifecycle(app.appId, 'disable', 'tester');
   assert.throws(() => service.find(app.appId), /disabled/);
@@ -186,9 +195,11 @@ test('publishing is atomic, versioned and rejects concurrent editors', () => {
   );
 
   const versions = service.listVersions(app.appId);
-  assert.equal(versions.length, 1);
+  // v1 is the initial snapshot written at creation; v2 is the publish.
+  assert.equal(versions.length, 2);
   assert.equal(versions[0].version, 2);
   assert.equal(versions[0].status, 'published');
+  assert.equal(versions[1].version, 1);
 
   const rolledBack = service.rollback(app.appId, 2, 'tester');
   assert.equal(rolledBack.configVersion, 3);
@@ -306,9 +317,7 @@ test('application audit history is project-scoped and paginated', () => {
   const app = tenant.run('project-a', () =>
     service.create({ appName: 'Audited' }, 'tester'),
   );
-  tenant.run('project-a', () =>
-    service.setLifecycle(app.appId, 'activate', 'tester'),
-  );
+  tenant.run('project-a', () => activate(service, app.appId));
   const history = tenant.run('project-a', () =>
     service.auditHistory(app.appId, { limit: 10 }),
   );

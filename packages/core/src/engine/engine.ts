@@ -88,13 +88,9 @@ export class PiiEngine {
 
   /** Detect PII without anonymizing (public playground helper). */
   detect(text: string, options: AnonymizeOptions = {}): DetectedEntity[] {
-    return this.runPipeline(text, options).map((r) => ({
-      entityType: r.entityType,
-      start: r.start,
-      end: r.end,
-      score: r.score,
-      text: text.slice(r.start, r.end),
-    }));
+    return this.runPipeline(text, options).map((r) =>
+      toDetectedEntity(text, r),
+    );
   }
 
   /** Detect and anonymize, returning reversible mappings. */
@@ -134,13 +130,7 @@ export class PiiEngine {
       hashMapping: state.hashMapping,
       encryptMapping: state.encryptMapping,
       entities: results
-        .map((r) => ({
-          entityType: r.entityType,
-          start: r.start,
-          end: r.end,
-          score: r.score,
-          text: text.slice(r.start, r.end),
-        }))
+        .map((r) => toDetectedEntity(text, r))
         .sort((a, b) => a.start - b.start),
     };
   }
@@ -215,4 +205,39 @@ export class PiiEngine {
     parts.push(text.slice(lastEnd));
     return parts.join('');
   }
+}
+
+/**
+ * Public detection shape with provenance. Category/model/revision are only
+ * filled from what the detector actually reported - never guessed.
+ */
+export function toDetectedEntity(
+  text: string,
+  result: RecognizerResult,
+): DetectedEntity {
+  const sources = Array.isArray(result.metadata?.sources)
+    ? (result.metadata?.sources as DetectedEntity['sources'])
+    : undefined;
+  const recognizer = result.recognizer;
+  const category: DetectedEntity['detectorCategory'] = /ner/i.test(recognizer)
+    ? 'ner'
+    : /llm|presidio|transformers/i.test(recognizer)
+      ? 'external'
+      : 'pattern';
+  return {
+    entityType: result.entityType,
+    start: result.start,
+    end: result.end,
+    score: result.score,
+    text: text.slice(result.start, result.end),
+    recognizer,
+    detectorCategory: category,
+    ...(typeof result.metadata?.model === 'string'
+      ? { model: result.metadata.model }
+      : {}),
+    ...(typeof result.metadata?.revision === 'string'
+      ? { revision: result.metadata.revision }
+      : {}),
+    ...(sources ? { sources } : {}),
+  };
 }

@@ -37,7 +37,14 @@ export function transformersNerSettingsFromEnv(
     dtype: env.TRANSFORMERS_NER_DTYPE || undefined,
     revision: env.TRANSFORMERS_NER_REVISION || undefined,
     maxInputLength: positiveNumber(env.TRANSFORMERS_NER_MAX_INPUT_LENGTH, 4000),
-    labelMap: parseLabelMap(env.TRANSFORMERS_NER_LABELS),
+    labelMap: {
+      // Known PII taxonomy models are mapped automatically; explicit
+      // configuration still wins.
+      ...((env.TRANSFORMERS_NER_MODEL ?? '').includes('nym-pii-multilingual')
+        ? NYM_PII_LABEL_MAP
+        : {}),
+      ...parseLabelMap(env.TRANSFORMERS_NER_LABELS),
+    },
     device: env.TRANSFORMERS_NER_DEVICE || undefined,
   };
 }
@@ -315,7 +322,15 @@ export class TransformersNerRecognizer {
           });
         }
       }
-      const results = dedupeSpans(collected);
+      const results = dedupeSpans(collected).map((result) => ({
+        ...result,
+        metadata: {
+          model: activeModel,
+          ...(this.settings.revision
+            ? { revision: this.settings.revision }
+            : {}),
+        },
+      }));
       this.remember(cacheKey, results);
       return results;
     } catch (cause) {
