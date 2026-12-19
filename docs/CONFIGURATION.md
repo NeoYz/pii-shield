@@ -36,8 +36,14 @@ Refusing to start with insecure configuration:
 | `API_KEY_USER` / `API_KEY_ADMIN` / `API_KEY_PLATFORM_ADMIN` | must not be the documented defaults |
 
 Optional hardening: `ALLOW_INSECURE_CORS`, `ALLOW_EXTERNAL_PII_PROCESSING`,
-`TOOL_RESTORE_ALLOWLIST`, `NER_STRICT`, `REGEX_TIME_BUDGET_MS`,
+`TRUSTED_TOOLS` (preferred) or `TOOL_RESTORE_ALLOWLIST`, `NER_STRICT`,
+`EGRESS_ALLOW_PRIVATE`, `EGRESS_ALLOWED_HOSTS`, `REGEX_TIME_BUDGET_MS`,
+`REGEX_HARD_TIMEOUT_MS`, `REGEX_MAX_INPUT_LENGTH`, `REGEX_PROJECT_BUDGET_MS`,
 `CONVERSATION_TTL_SECONDS`, `SESSION_MAX_MAPPINGS`, `SESSION_MAX_BYTES`.
+
+`SESSION_ALLOW_UNMIGRATED_LEGACY=true` is a maintenance-window override: the
+API otherwise refuses to start in production while legacy plaintext session
+rows remain (run `bun run migrate:sessions` first).
 
 ## 3. Generating keys
 

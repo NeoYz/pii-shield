@@ -39,3 +39,41 @@ test('accepts anchored repetition and disjoint alternation', () => {
     assert.doesNotThrow(() => assertSafeRegex(pattern), pattern);
   }
 });
+
+test('untrusted patterns are interrupted by a hard V8 timeout', async () => {
+  const { safeMatchAll, RegexHardTimeoutError, resetProjectRegexBudget } =
+    await import('@pii-shield/core');
+  resetProjectRegexBudget();
+  const started = Date.now();
+  assert.throws(
+    () => safeMatchAll(/(a+)+$/, `${'a'.repeat(40)}b`, { timeoutMs: 50 }),
+    RegexHardTimeoutError,
+  );
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 2_000, `catastrophic pattern took ${elapsed}ms`);
+  // The process (and the next execution) is still usable afterwards.
+  const matches = safeMatchAll(/\d+/g, 'a1 b22');
+  assert.deepEqual(
+    matches.map((match) => match.value),
+    ['1', '22'],
+  );
+  resetProjectRegexBudget();
+});
+
+test('untrusted pattern input size is bounded', async () => {
+  const { safeMatchAll, RegexInputTooLargeError, resetProjectRegexBudget } =
+    await import('@pii-shield/core');
+  resetProjectRegexBudget();
+  const previous = process.env.REGEX_MAX_INPUT_LENGTH;
+  process.env.REGEX_MAX_INPUT_LENGTH = '10';
+  try {
+    assert.throws(
+      () => safeMatchAll(/a+/, 'a'.repeat(11)),
+      RegexInputTooLargeError,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.REGEX_MAX_INPUT_LENGTH;
+    else process.env.REGEX_MAX_INPUT_LENGTH = previous;
+    resetProjectRegexBudget();
+  }
+});

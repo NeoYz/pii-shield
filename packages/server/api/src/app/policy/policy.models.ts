@@ -38,6 +38,8 @@ export const STRATEGY_STRENGTH: Record<Strategy, number> = {
   replace: 3,
   encrypt: 4,
   hash: 5,
+  // Irreversible transformation always wins over a reversible one.
+  redact: 6,
 };
 
 export const DATA_CLASSIFICATIONS = [

@@ -1,5 +1,10 @@
-import { BadGatewayException, Injectable } from '@nestjs/common';
+import {
+  BadGatewayException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EgressPolicy } from '../security/egress-policy';
 
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';
@@ -24,8 +29,11 @@ export interface LlmChatResult {
 @Injectable()
 export class LlmGatewayService {
   fetchImpl: typeof fetch = fetch;
+  private readonly egress: EgressPolicy;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly config: ConfigService) {
+    this.egress = EgressPolicy.fromConfig(config);
+  }
 
   get configured(): boolean {
     return Boolean(this.config.get<string>('LLM_BASE_URL'));
@@ -46,8 +54,14 @@ export class LlmGatewayService {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const target = `${baseUrl}/chat/completions`;
     try {
-      const response = await this.fetchImpl(`${baseUrl}/chat/completions`, {
+      try {
+        await this.egress.assertDestination(target);
+      } catch (cause) {
+        throw new ForbiddenException((cause as Error).message);
+      }
+      const response = await this.fetchImpl(target, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -60,6 +74,7 @@ export class LlmGatewayService {
           ...(tools?.length ? { tools } : {}),
         }),
         signal: controller.signal,
+        redirect: 'error',
       });
       if (!response.ok) {
         throw new BadGatewayException(
@@ -87,7 +102,12 @@ export class LlmGatewayService {
         })),
       };
     } catch (cause) {
-      if (cause instanceof BadGatewayException) throw cause;
+      if (
+        cause instanceof BadGatewayException ||
+        cause instanceof ForbiddenException
+      ) {
+        throw cause;
+      }
       throw new BadGatewayException(
         `LLM call failed: ${(cause as Error).message}`,
       );

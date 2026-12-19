@@ -12,7 +12,7 @@ Baseline commit `e526fe1`. Status values:
 | PS-001 | High | Plaintext session storage (original text + reversible mappings) | FIXED |
 | PS-002 | High | Unencrypted durable SDK conversation state | FIXED |
 | PS-003 | High | Conversation identity based only on `conversationId` | FIXED |
-| PS-004 | High | Missing application/owner authorization on restoration | PARTIAL |
+| PS-004 | High | Missing application/owner authorization on restoration | FIXED |
 | PS-005 | High | Inconsistent project filtering in repository operations | FIXED |
 | PS-006 | Critical | Tenant fallback to another project when membership is empty | FIXED |
 | PS-007 | Medium | AsyncLocalStorage context loss across Nest/RxJS execution | FIXED |
@@ -30,7 +30,7 @@ Baseline commit `e526fe1`. Status values:
 | PS-019 | Medium | ASCII-only masking leaves Persian/Arabic text visible | FIXED |
 | PS-020 | High | Placeholder injection, collisions and recursive restoration | PARTIAL |
 | PS-021 | High | Missing key versioning and ephemeral PQC keys | PARTIAL |
-| PS-022 | High | ReDoS via administrator-supplied regex | MITIGATED |
+| PS-022 | High | ReDoS via administrator-supplied regex | FIXED |
 | PS-023 | Medium | Non-atomic quota check and usage recording | FIXED |
 | PS-024 | Medium | AI gateway usage was not metered/enforced | FIXED |
 | PS-025 | Medium | Unbounded conversation storage and mapping growth | PARTIAL |
@@ -483,3 +483,28 @@ Baseline commit `e526fe1`. Status values:
   different ambient tenant and asserts they land in the job's project and that ambient
   writes cannot cross tenants.
 - **Status:** FIXED
+
+---
+
+# Second pass (2026-12-19)
+
+Baseline `1199b5bd325741ae9ae751d9978a1cff72c11302`. The previous pass's
+`FIXED` labels were re-checked against source and tests; the following
+findings were opened and (mostly) closed in this pass.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| PS-036 | High | Same-project/app users shared conversation mappings (no owner in the storage key) | FIXED |
+| PS-037 | High | Sessions restorable by id by any project member (no owner column) | FIXED |
+| PS-038 | High | Legacy plaintext sessions had no explicit migration/verification/production guard | FIXED |
+| PS-039 | High | Proxy/gateway did not apply the full policy (mandatory recognizers, thresholds, coverage, block/quarantine); gateway ran no async NER | PARTIAL |
+| PS-040 | High | Tool-argument restoration trusted the model-supplied tool name and had no schema/path/entity/destination limits | PARTIAL |
+| PS-041 | High | Provider URLs had no SSRF/egress validation and redirects were followed | PARTIAL |
+| PS-042 | High | The regex "budget" could not interrupt a single catastrophic match | FIXED |
+
+Details and evidence: [SECOND_PASS_AUDIT.md](SECOND_PASS_AUDIT.md),
+[SECURITY_REGRESSION_RESULTS.md](SECURITY_REGRESSION_RESULTS.md).
+
+Residuals kept open: PS-039 (gateway NER not executed with a real backend),
+PS-040 (host-asserted MCP identity, no approval channel), PS-041 (DNS TOCTOU,
+not every outbound URL wired).

@@ -1,8 +1,10 @@
 import {
   BadGatewayException,
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
@@ -18,15 +20,31 @@ import {
 import { createConversationStore } from '@pii-shield/sdk';
 import { StreamingDeanonymizer } from '@pii-shield/sdk';
 import { createExactRestorer, mergeMappings } from '@pii-shield/core';
-import { AnonymizeOptions, Strategy } from '@pii-shield/core';
+import { RecognizerResult } from '@pii-shield/core';
 import { TenantService } from '../projects/tenant.service';
+import {
+  ConversationAccess,
+  conversationStorageKey,
+} from '../security/ownership';
 import { BillingService, QuotaHold } from '../billing/billing.service';
 import { PolicyService } from '../policy/policy.service';
-import { EffectivePolicy } from '../policy/policy-engine';
+import { EffectivePolicy, mergePolicyLayers } from '../policy/policy-engine';
 import {
-  destinationApproved,
-  toolRestoreAllowed,
-} from '../security/destination-policy';
+  assertDetectionCoverage,
+  assertPolicyActions,
+  buildPrivacyOptions,
+  collectJsonStrings,
+  collectTransformStrings,
+} from '../policy/privacy-pipeline';
+import { NerCoordinator } from '../pii/recognizers/ner-coordinator';
+import { NerModelService } from '../pii/ner-model.service';
+import { EgressPolicy } from '../security/egress-policy';
+import { destinationApproved } from '../security/destination-policy';
+import {
+  placeholderEntityType,
+  ToolDisclosurePolicy,
+} from '../security/tool-registry';
+import { Principal } from '../auth/principal';
 import { mapStructured } from '../proxy/proxy.service';
 import { ProviderRegistry, ResolvedProvider } from './provider-registry';
 import {
@@ -96,10 +114,11 @@ export class OpenAiGatewayService {
   private readonly conversationStore: AsyncSessionStore;
   private readonly placeholderNamespace: string;
   private readonly conversationTtl: number;
-  private readonly toolRestoreAllowlist: string[];
+  private readonly toolPolicy: ToolDisclosurePolicy;
   private readonly tenant = new TenantService();
   private readonly maxRetries: number;
   private readonly timeoutMs: number;
+  private readonly egress: EgressPolicy;
 
   /** Injectable for tests. */
   fetchImpl: typeof fetch = fetch;
@@ -114,19 +133,17 @@ export class OpenAiGatewayService {
     config: ConfigService,
     private readonly billing?: BillingService,
     private readonly policies?: PolicyService,
+    private readonly ner?: NerCoordinator,
+    private readonly nerModels?: NerModelService,
   ) {
     const settings = createConversationStore(config);
     this.conversationStore = settings.store;
     this.placeholderNamespace = settings.namespace;
     this.conversationTtl = settings.ttl;
-    this.toolRestoreAllowlist = (
-      config.get<string>('TOOL_RESTORE_ALLOWLIST') ?? ''
-    )
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean);
+    this.toolPolicy = ToolDisclosurePolicy.fromConfig(config);
     this.maxRetries = nonNegativeInt(config.get<string>('LLM_MAX_RETRIES'), 2);
     this.timeoutMs = positiveInt(config.get<string>('LLM_TIMEOUT_MS'), 60_000);
+    this.egress = EgressPolicy.fromConfig(config);
   }
 
   listModels(): Array<{ id: string; object: 'model'; owned_by: string }> {
@@ -137,11 +154,14 @@ export class OpenAiGatewayService {
     dto: ChatCompletionDto,
     appId?: string,
     conversationIdHeader?: string,
+    access: ConversationAccess = { ownerId: 'anonymous', shared: false },
+    principal?: Principal,
   ): Promise<UpstreamResponse> {
     const app = this.resolveApp(appId);
     const conversation = this.conversation(
       conversationId(dto, conversationIdHeader),
       appId,
+      access,
     );
     const hold: QuotaHold | undefined = this.billing?.reserve({
       appId: appId ?? '',
@@ -149,9 +169,10 @@ export class OpenAiGatewayService {
       text: JSON.stringify(dto.messages),
     });
     try {
-      const sanitized = await this.sanitize(dto, conversation, app);
+      const policy =
+        this.policies?.effectiveForRequest({ appId }) ?? mergePolicyLayers([]);
+      const sanitized = await this.sanitize(dto, conversation, app, policy);
       const resolved = this.providers.resolve(dto.model);
-      const policy = this.policies?.effectiveForRequest({ appId });
       this.assertDestination(policy, resolved.provider.baseUrl);
       const response = await this.callUpstream(
         this.upstreamBody(dto, sanitized, resolved),
@@ -162,6 +183,8 @@ export class OpenAiGatewayService {
         conversation,
         payload,
         policy,
+        appId,
+        principal,
       );
       this.billing?.settle(hold, {
         appId: appId ?? '',
@@ -187,11 +210,14 @@ export class OpenAiGatewayService {
     dto: ChatCompletionDto,
     appId?: string,
     conversationIdHeader?: string,
+    access: ConversationAccess = { ownerId: 'anonymous', shared: false },
+    principal?: Principal,
   ): AsyncGenerator<string> {
     const app = this.resolveApp(appId);
     const conversation = this.conversation(
       conversationId(dto, conversationIdHeader),
       appId,
+      access,
     );
     const hold: QuotaHold | undefined = this.billing?.reserve({
       appId: appId ?? '',
@@ -200,9 +226,10 @@ export class OpenAiGatewayService {
     });
     let settled = false;
     try {
-      const sanitized = await this.sanitize(dto, conversation, app);
+      const policy =
+        this.policies?.effectiveForRequest({ appId }) ?? mergePolicyLayers([]);
+      const sanitized = await this.sanitize(dto, conversation, app, policy);
       const resolved = this.providers.resolve(dto.model);
-      const policy = this.policies?.effectiveForRequest({ appId });
       this.assertDestination(policy, resolved.provider.baseUrl);
       const response = await this.callUpstream(
         this.upstreamBody(dto, sanitized, resolved),
@@ -300,16 +327,121 @@ export class OpenAiGatewayService {
     dto: ChatCompletionDto,
     conversation: AsyncConversation,
     app: AppResponse | null,
+    policy: EffectivePolicy,
   ): Promise<SanitizedPayload> {
-    return conversation.withState(
-      (anonymize) => ({
+    const options = buildPrivacyOptions({
+      app,
+      policy,
+      recognizers: this.registry.recognizersForCurrentProject(),
+      baseRecognizers: this.engine.recognizers,
+      baseScoreThreshold: this.engine.defaultScoreThreshold,
+    });
+    const nerResults = await this.runNer(dto, app, policy);
+    return conversation.withStateDetailed((anonymize, entities) => {
+      const transform = (text: string): string => {
+        const ner = nerResults.get(text);
+        return anonymize(
+          text,
+          ner?.length ? { additionalResults: ner } : undefined,
+        );
+      };
+      const payload: SanitizedPayload = {
         messages: dto.messages.map((message) =>
-          this.sanitizeMessage(message as Message, anonymize),
+          this.sanitizeMessage(message as Message, transform),
         ),
-        tools: dto.tools ? this.sanitizeTools(dto.tools, anonymize) : undefined,
-      }),
-      this.optionsFor(app),
-    );
+        tools: dto.tools ? this.sanitizeTools(dto.tools, transform) : undefined,
+      };
+      // Block/quarantine before the conversation state is persisted and
+      // before anything is sent upstream.
+      assertPolicyActions(policy, entities);
+      return payload;
+    }, options);
+  }
+
+  /**
+   * Run the same async NER backends as the REST path over every string that
+   * will be anonymized. Failures are counted and checked against the policy's
+   * required coverage; strict backends already throw in the coordinator.
+   */
+  private async runNer(
+    dto: ChatCompletionDto,
+    app: AppResponse | null,
+    policy: EffectivePolicy,
+  ): Promise<Map<string, RecognizerResult[]>> {
+    const results = new Map<string, RecognizerResult[]>();
+    const requested = app?.nerBackends?.length
+      ? app.nerBackends
+      : (this.ner?.backends ?? []);
+    if (!this.ner) {
+      // Without a coordinator no NER can run. A request that asks for NER
+      // backends must fail closed instead of silently running regex-only.
+      if (requested.length) {
+        throw new ServiceUnavailableException(
+          'NER backends were requested but no NER coordinator is configured.',
+        );
+      }
+      return results;
+    }
+    let failures = 0;
+    for (const text of new Set(this.collectTexts(dto))) {
+      if (!text.trim()) continue;
+      const report = await this.ner.analyzeDetailed(
+        text,
+        app?.nerBackends,
+        this.nerModels?.current,
+      );
+      failures += report.failures.length;
+      if (report.results.length) results.set(text, report.results);
+    }
+    assertDetectionCoverage(policy, requested, failures);
+    return results;
+  }
+
+  private collectTexts(dto: ChatCompletionDto): string[] {
+    const texts: string[] = [];
+    for (const raw of dto.messages) {
+      const message = raw as Message;
+      if (typeof message.content === 'string') {
+        texts.push(
+          ...(message.role === 'tool'
+            ? collectJsonStrings(message.content)
+            : [message.content]),
+        );
+      } else if (Array.isArray(message.content)) {
+        for (const part of message.content) {
+          if (typeof part === 'string') texts.push(part);
+          else if (part && typeof part === 'object') {
+            const record = part as Record<string, unknown>;
+            if (typeof record.text === 'string') texts.push(record.text);
+            if (record.image_url !== undefined) {
+              texts.push(...collectTransformStrings(record.image_url));
+            }
+          }
+        }
+      }
+      for (const call of message.tool_calls ?? []) {
+        const args = call.function?.arguments;
+        if (typeof args === 'string') texts.push(...collectJsonStrings(args));
+        else if (args !== undefined) {
+          texts.push(...collectTransformStrings(args));
+        }
+      }
+      if (message.function_call !== undefined) {
+        texts.push(...collectTransformStrings(message.function_call));
+      }
+      if (typeof message.refusal === 'string') texts.push(message.refusal);
+    }
+    for (const tool of dto.tools ?? []) {
+      const record = asRecord(tool);
+      const fn = record ? asRecord(record.function) : null;
+      if (!record || !fn) {
+        texts.push(...collectTransformStrings(tool));
+        continue;
+      }
+      if (typeof fn.description === 'string') texts.push(fn.description);
+      texts.push(...collectTransformStrings(fn.parameters));
+    }
+    return texts;
   }
 
   private sanitizeMessage(
@@ -318,7 +450,13 @@ export class OpenAiGatewayService {
   ): Message {
     return {
       ...message,
-      content: mapContent(message.content, anonymize),
+      content: mapContent(
+        message.content,
+        anonymize,
+        // Tool outputs are frequently JSON: parse them so embedded values are
+        // detected per leaf instead of as one opaque string.
+        message.role === 'tool',
+      ),
       tool_calls: message.tool_calls?.map((call: ToolCall) => ({
         ...call,
         function: call.function
@@ -404,26 +542,31 @@ export class OpenAiGatewayService {
   ): Promise<Response> {
     const attempts = this.maxRetries + 1;
     let lastError: unknown;
+    const target = `${resolved.provider.baseUrl}/chat/completions`;
+    try {
+      await this.egress.assertDestination(target);
+    } catch (cause) {
+      throw new ForbiddenException((cause as Error).message);
+    }
     for (let attempt = 0; attempt < attempts; attempt++) {
       this.providers.ensureAvailable(resolved.provider.id);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       timer.unref?.();
       try {
-        const response = await this.fetchImpl(
-          `${resolved.provider.baseUrl}/chat/completions`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(resolved.provider.apiKey
-                ? { Authorization: `Bearer ${resolved.provider.apiKey}` }
-                : {}),
-            },
-            body: JSON.stringify(body),
-            signal: controller.signal,
+        const response = await this.fetchImpl(target, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(resolved.provider.apiKey
+              ? { Authorization: `Bearer ${resolved.provider.apiKey}` }
+              : {}),
           },
-        );
+          body: JSON.stringify(body),
+          signal: controller.signal,
+          // Redirects could point at a denied destination.
+          redirect: 'error',
+        });
         if (response.ok) {
           this.providers.recordSuccess(resolved.provider.id);
           return response;
@@ -466,6 +609,8 @@ export class OpenAiGatewayService {
     conversation: AsyncConversation,
     payload: UpstreamResponse,
     policy?: EffectivePolicy,
+    appId?: string,
+    principal?: Principal,
   ): Promise<UpstreamResponse> {
     const snapshot = await conversation.mappingSnapshot();
     const restore = restorer(snapshot);
@@ -484,26 +629,39 @@ export class OpenAiGatewayService {
                 typeof choice.message.refusal === 'string'
                   ? restore(choice.message.refusal)
                   : choice.message.refusal,
-              tool_calls: choice.message.tool_calls?.map((call: ToolCall) => ({
-                ...call,
-                function: call.function
-                  ? {
-                      ...call.function,
-                      arguments:
-                        typeof call.function.arguments === 'string' &&
-                        toolRestoreAllowed(
-                          this.toolRestoreAllowlist,
-                          policy?.toolDestinations,
-                          call.function.name ?? '',
-                        )
-                          ? transformJsonString(
-                              call.function.arguments,
-                              restore,
-                            )
-                          : call.function.arguments,
+              tool_calls: choice.message.tool_calls?.map((call: ToolCall) => {
+                const decision = this.toolPolicy.evaluate({
+                  toolName: call.function?.name ?? '',
+                  appId,
+                  principal,
+                  arguments: call.function?.arguments,
+                  policyToolDestinations: policy?.toolDestinations,
+                });
+                if (
+                  !decision.allowed ||
+                  typeof call.function?.arguments !== 'string'
+                ) {
+                  return call;
+                }
+                const restoredArgs = this.toolPolicy.restore(
+                  call.function.arguments,
+                  decision,
+                  (token, entityType) => {
+                    if (placeholderEntityType(token) !== entityType) {
+                      return null;
                     }
-                  : call.function,
-              })),
+                    const output = restore(token);
+                    return output === token ? null : output;
+                  },
+                );
+                return {
+                  ...call,
+                  function: {
+                    ...call.function,
+                    arguments: JSON.stringify(restoredArgs),
+                  },
+                };
+              }),
             }
           : choice.message,
       })),
@@ -512,13 +670,15 @@ export class OpenAiGatewayService {
 
   private conversation(
     conversationId: string,
-    appId?: string,
+    appId: string | undefined,
+    access: ConversationAccess,
   ): AsyncConversation {
-    const scopedId = JSON.stringify([
-      this.tenant.projectId,
-      appId ?? null,
+    const scopedId = conversationStorageKey({
+      projectId: this.tenant.projectId,
+      appId,
+      access,
       conversationId,
-    ]);
+    });
     return new AsyncConversation(
       this.engine,
       scopedId,
@@ -526,17 +686,6 @@ export class OpenAiGatewayService {
       undefined,
       this.conversationTtl,
       this.placeholderNamespace,
-    );
-  }
-
-  private isToolRestoreAllowed(
-    toolName: string,
-    policy?: EffectivePolicy,
-  ): boolean {
-    return toolRestoreAllowed(
-      this.toolRestoreAllowlist,
-      policy?.toolDestinations,
-      toolName,
     );
   }
 
@@ -555,16 +704,6 @@ export class OpenAiGatewayService {
     if (!appId) return null;
     return this.apps.find(appId);
   }
-
-  private optionsFor(app: AppResponse | null): AnonymizeOptions {
-    return {
-      recognizers: this.registry.recognizersForCurrentProject(),
-      allowList: app?.allowList ?? [],
-      entityTypeAllowList: app?.entityTypeAllowList ?? [],
-      entityKeywordAllowList: app?.entityKeywordAllowList ?? {},
-      strategies: (app?.config ?? {}) as Record<string, Strategy>,
-    };
-  }
 }
 
 function conversationId(dto: ChatCompletionDto, header?: string): string {
@@ -581,12 +720,31 @@ function restorer(snapshot: MappingSnapshot): (text: string) => string {
 function mapContent(
   content: unknown,
   transform: (text: string) => string,
+  structuredJson = false,
 ): unknown {
-  if (typeof content === 'string') return transform(content);
+  if (typeof content === 'string') {
+    return structuredJson
+      ? transformJsonString(content, transform)
+      : transform(content);
+  }
   if (Array.isArray(content)) {
     return content.map((part) => {
       const record = asRecord(part);
       if (!record) return typeof part === 'string' ? transform(part) : part;
+      if (record.type === 'input_audio' || record.type === 'file') {
+        throw new BadRequestException(
+          `Content part '${String(record.type)}' is not supported by the privacy gateway.`,
+        );
+      }
+      if (record.image_url !== undefined) {
+        const image = asRecord(record.image_url);
+        const url = typeof image?.url === 'string' ? image.url : '';
+        if (url.startsWith('data:')) {
+          throw new BadRequestException(
+            'Inline (data:) attachments cannot be inspected; send a URL instead.',
+          );
+        }
+      }
       return {
         ...record,
         ...(typeof record.text === 'string'

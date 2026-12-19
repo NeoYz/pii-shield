@@ -1,0 +1,407 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-19",
+  "baselineCommit": "1199b5bd325741ae9ae751d9978a1cff72c11302",
+  "statusValues": [
+    "VERIFIED",
+    "IMPLEMENTED_UNVERIFIED",
+    "PARTIAL",
+    "MISSING",
+    "BLOCKED"
+  ],
+  "capabilities": [
+    {
+      "id": "session-ownership",
+      "name": "Session ownership and project-manager override",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/server/api/src/app/sessions/sessions.repository.ts",
+        "packages/server/api/src/app/security/ownership.ts",
+        "packages/server/api/src/app/database/migrations/0019-session-ownership.ts",
+        "packages/server/api/src/app/anonymize/anonymize.controller.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/sessions-security.test.ts",
+        "packages/server/api/test/ownership-security.test.ts"
+      ],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "Owner mismatch returns null/false; manage=true and platform admin allowed; API-key identities isolated."
+      },
+      "limitations": [
+        "Legacy rows without owner_id are quarantined to project managers until they expire."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "conversation-ownership",
+      "name": "Conversation state keyed by project, application and owner",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/server/api/src/app/security/ownership.ts",
+        "packages/server/api/src/app/proxy/proxy.service.ts",
+        "packages/server/api/src/app/gateway/openai-gateway.service.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/ownership-security.test.ts",
+        "packages/server/api/test/proxy.test.ts",
+        "packages/server/api/test/openai-gateway.test.ts"
+      ],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "Cross-user, cross-app, cross-project and cross-API-key replays do not restore; concurrent owners do not cross-restore."
+      },
+      "limitations": [
+        "Conversation state created before this change is no longer read (short-lived data; safe invalidation).",
+        "Shared scope requires an explicit header plus project-management role; no per-conversation ACL UI."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "legacy-session-migration",
+      "name": "Explicit resumable legacy session migration and verification",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/server/api/src/app/sessions/sessions.repository.ts",
+        "packages/server/api/scripts/migrate-sessions.ts"
+      ],
+      "tests": ["packages/server/api/test/sessions-security.test.ts"],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "Operator CLI exercised against a seeded legacy DB: --verify exit 1, --dry-run exit 0, migrate exit 0, --verify exit 0. Idempotent, rotation and failure-preservation covered by tests."
+      },
+      "limitations": [
+        "Rows with an unknown key id are preserved and must be fixed by restoring the key.",
+        "Production startup refuses to run with unmigrated plaintext unless SESSION_ALLOW_UNMIGRATED_LEGACY=true."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "unified-privacy-pipeline",
+      "name": "One policy-driven pipeline for REST, proxy and OpenAI gateway",
+      "status": "PARTIAL",
+      "sources": [
+        "packages/server/api/src/app/policy/privacy-pipeline.ts",
+        "packages/server/api/src/app/anonymize/anonymize.service.ts",
+        "packages/server/api/src/app/proxy/proxy.service.ts",
+        "packages/server/api/src/app/gateway/openai-gateway.service.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/gateway-privacy.test.ts",
+        "packages/server/api/test/policy-security.test.ts",
+        "packages/server/api/test/openai-gateway.test.ts"
+      ],
+      "verification": {
+        "status": "PARTIAL",
+        "evidence": "Options, mandatory recognizers, thresholds, coverage, block and quarantine are shared and tested. Gateway NER wiring is type-checked but not exercised with a real backend in this environment."
+      },
+      "limitations": [
+        "Async NER backends were not executed end-to-end in the gateway tests (no model available).",
+        "Request-level policy narrowing is only exposed on the REST path."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "tool-disclosure",
+      "name": "Trusted tool registry and schema-aware restoration",
+      "status": "PARTIAL",
+      "sources": [
+        "packages/server/api/src/app/security/tool-registry.ts",
+        "packages/server/api/src/app/proxy/proxy.service.ts",
+        "packages/server/api/src/app/gateway/openai-gateway.service.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/tool-disclosure.test.ts",
+        "packages/server/api/test/proxy.test.ts",
+        "packages/server/api/test/openai-gateway.test.ts"
+      ],
+      "verification": {
+        "status": "PARTIAL",
+        "evidence": "Unknown/ambiguous tools, server and destination substitution, app/role restrictions, approval-required, entity-type and path limits, malformed arguments and schema mismatch are tested."
+      },
+      "limitations": [
+        "MCP server identity is asserted by the host, not attested by the MCP protocol.",
+        "No interactive user-approval channel; requireApproval always denies automatic restoration.",
+        "Streamed tool arguments stay anonymized (never restored)."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "egress-ssrf",
+      "name": "Explicit egress policy for provider and tool destinations",
+      "status": "PARTIAL",
+      "sources": [
+        "packages/server/api/src/app/security/egress-policy.ts",
+        "packages/server/api/src/app/gateway/openai-gateway.service.ts",
+        "packages/server/api/src/app/proxy/llm-gateway.service.ts"
+      ],
+      "tests": ["packages/server/api/test/egress-policy.test.ts"],
+      "verification": {
+        "status": "PARTIAL",
+        "evidence": "Scheme/credentials, metadata/loopback/private/link-local/IPv4-mapped addresses, mixed DNS answers, admin approval and production fail-closed are tested; redirects disabled on upstream fetch."
+      },
+      "limitations": [
+        "DNS is checked before fetch; resolution at connect time can differ (TOCTOU). Network-level policy is required as defense in depth.",
+        "Document asset URLs and NER backend URLs are not all routed through EgressPolicy yet."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "regex-hard-timeout",
+      "name": "Hard execution limits for untrusted regex",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/core/src/recognizers/safe-regex.ts",
+        "packages/core/src/recognizers/pattern-recognizer.ts",
+        "packages/core/src/recognizers/custom.ts"
+      ],
+      "tests": ["packages/server/api/test/regex-safety.test.ts"],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "Catastrophic pattern is terminated by the V8 watchdog in <2s (50ms limit); process remains usable; input size cap enforced."
+      },
+      "limits": {
+        "hardTimeoutMs": 100,
+        "maxInputLength": 1000000,
+        "projectBudgetMsPerMinute": 2000
+      },
+      "limitations": [
+        "Execution is synchronous: a timed-out pattern blocks its own request for up to the timeout, not indefinitely.",
+        "Per-project budget is process-local, not distributed."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "pqc-key-rotation",
+      "name": "PQC envelope key ids and rotation",
+      "status": "VERIFIED",
+      "sources": ["packages/core/src/engine/operators.ts"],
+      "tests": [
+        "packages/server/api/test/pqc.test.ts",
+        "packages/server/api/test/tenant-encryption.test.ts"
+      ],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "ENCRYPTION_BACKEND=pqc suite: 6/6 pass, including rotation and revocation."
+      },
+      "limitations": [
+        "Rotating ML-KEM keys requires re-encrypting stored PQC tokens."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "encrypted-conversation-store",
+      "name": "Encrypted durable conversation state",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/sdk/src/session-store.ts",
+        "packages/sdk/src/conversation-store-factory.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/sdk-security.test.ts",
+        "packages/server/api/test/sdk.test.ts",
+        "packages/server/api/test/postgres-session-store.test.ts"
+      ],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "SQLite store refuses to start without a codec; encrypted round-trip is covered."
+      },
+      "limitations": [
+        "Postgres conversation storage was tested against an in-process fake, not a live PostgreSQL server."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "postgres-repositories",
+      "name": "PostgreSQL backend for all metadata repositories",
+      "status": "MISSING",
+      "sources": [
+        "packages/server/api/src/app/database/database.service.ts",
+        "packages/sdk/src/postgres-session-store.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/proxy-postgres.test.ts",
+        "packages/server/api/test/postgres-session-store.test.ts"
+      ],
+      "verification": {
+        "status": "MISSING",
+        "evidence": "Only conversation state has a PostgreSQL store; users, projects, apps, keys, policies, sessions, billing, quota, audit, recognizers and training jobs are SQLite-only. No SQLite-to-PostgreSQL tooling exists."
+      },
+      "limitations": [
+        "Multiple API replicas are not supported for metadata writes.",
+        "No row-level security or migration tooling."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "redis-quotas",
+      "name": "Distributed rate limits and quota reservations",
+      "status": "PARTIAL",
+      "sources": [
+        "packages/server/api/src/app/security/redis-throttler.storage.ts",
+        "packages/server/api/src/app/billing/billing.service.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/redis-throttler-storage.test.ts",
+        "packages/server/api/test/billing-quota.test.ts"
+      ],
+      "verification": {
+        "status": "PARTIAL",
+        "evidence": "Redis-backed throttling is tested; quota reserve/settle/release/expiry is tested on SQLite. Streaming output-token reservations are not metered."
+      },
+      "limitations": [
+        "Quota holds remain in SQLite, so they are not shared across API instances.",
+        "Streaming settles only input usage; output tokens are not reconciled.",
+        "Redis unavailability behavior is not covered by an integration test."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "production-compose",
+      "name": "Production Compose stack build and boot",
+      "status": "BLOCKED",
+      "sources": [
+        "docker-compose.production.yml",
+        "packages/server/api/Dockerfile",
+        "packages/web/Dockerfile"
+      ],
+      "tests": [],
+      "verification": {
+        "status": "BLOCKED",
+        "evidence": "Docker daemon is available, but the API image build was killed when the host filesystem filled (1 GB free); no stack was started."
+      },
+      "limitations": [
+        "Not verified in this environment. Requires a host with sufficient disk."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "helm-kubernetes",
+      "name": "Helm chart validated in a disposable cluster",
+      "status": "BLOCKED",
+      "sources": ["deploy/helm/pii-shield"],
+      "tests": [],
+      "verification": {
+        "status": "BLOCKED",
+        "evidence": "kind, k3d, kubectl and helm are not installed in this environment; no rendered-YAML-only claim is made."
+      },
+      "limitations": ["Chart is unvalidated beyond source inspection."],
+      "releaseBlocking": true
+    },
+    {
+      "id": "gateway-client-compat",
+      "name": "OpenAI-compatible gateway against real client SDKs",
+      "status": "MISSING",
+      "sources": ["packages/server/api/src/app/gateway"],
+      "tests": ["packages/server/api/test/openai-gateway.test.ts"],
+      "verification": {
+        "status": "MISSING",
+        "evidence": "In-process tests cover JSON, SSE, tool calls, errors and routing. OpenAI Python/TypeScript SDK, Ollama, vLLM and DeepSeek clients were not executed."
+      },
+      "limitations": [
+        "Unsupported API fields are documented only by omission in the DTO."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "detection-independent-eval",
+      "name": "Independent held-out detection evaluation",
+      "status": "MISSING",
+      "sources": ["packages/server/api/bench"],
+      "tests": ["packages/server/api/test/benchmark.test.ts"],
+      "verification": {
+        "status": "MISSING",
+        "evidence": "Only the 51-document / 180-entity regression corpus exists (reproduced: P 97.7%, R 93.3%, F1 95.5%). No dev/validation/held-out split, no 10k-document dataset, no confidence intervals."
+      },
+      "limitations": [
+        "The published F1 is not evidence of production generalization."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "multilingual-ner",
+      "name": "Independent multilingual NER evaluation and model selection",
+      "status": "PARTIAL",
+      "sources": [
+        "packages/server/api/src/app/pii/ner-model.service.ts",
+        "packages/server/api/src/app/pii/recognizers"
+      ],
+      "tests": [
+        "packages/server/api/test/ner-backends.test.ts",
+        "packages/server/api/test/mena-recognizers.test.ts",
+        "packages/server/api/test/persian.test.ts"
+      ],
+      "verification": {
+        "status": "PARTIAL",
+        "evidence": "Model catalog, Persian/Arabic rule packs and normalization have unit tests; no model was evaluated on held-out multilingual data."
+      },
+      "limitations": [
+        "Model licenses, artifact integrity and actual F1 per language remain unverified."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "load-resilience",
+      "name": "k6 load, soak and dependency-failure tests",
+      "status": "BLOCKED",
+      "sources": ["packages/server/api/bench/k6/gateway-load.js"],
+      "tests": [],
+      "verification": {
+        "status": "BLOCKED",
+        "evidence": "k6 is not installed and the Docker image path is unavailable with the current disk capacity. The workload exists but was not executed."
+      },
+      "limitations": [
+        "No RPS, latency, memory or saturation numbers are claimed."
+      ],
+      "releaseBlocking": true
+    },
+    {
+      "id": "e2e-playwright",
+      "name": "Browser E2E suite",
+      "status": "BLOCKED",
+      "sources": ["packages/tests-e2e"],
+      "tests": ["packages/tests-e2e/tests"],
+      "verification": {
+        "status": "BLOCKED",
+        "evidence": "Requires running API + console; not executed in this pass."
+      },
+      "limitations": ["Chromium is installed, but no stack was started."],
+      "releaseBlocking": false
+    },
+    {
+      "id": "benchmark-regression",
+      "name": "Fast synthetic regression benchmark",
+      "status": "VERIFIED",
+      "sources": ["packages/server/api/bench"],
+      "tests": ["packages/server/api/test/benchmark.test.ts"],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "Executed: 51 entries / 180 entities, overall P 97.7% R 93.3% F1 95.5%, multilingual F1 99.1%, restoration 51/51."
+      },
+      "limitations": ["Synthetic corpus; regression signal only."],
+      "releaseBlocking": false
+    },
+    {
+      "id": "irreversible-redaction",
+      "name": "Redact strategy with no reverse mapping",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/core/src/engine/operators.ts",
+        "packages/core/src/engine/types.ts",
+        "packages/server/api/src/app/policy/privacy-pipeline.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/engine.test.ts",
+        "packages/server/api/test/gateway-privacy.test.ts"
+      ],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "redact produces [REDACTED_TYPE] and empty entity/hash/encrypt mappings; a policy redact action overrides reversible strategies."
+      },
+      "limitations": [
+        "Redaction is irreversible by design; the original value is not recoverable."
+      ],
+      "releaseBlocking": false
+    }
+  ]
+}

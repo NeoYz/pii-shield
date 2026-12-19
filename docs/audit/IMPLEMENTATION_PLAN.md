@@ -158,3 +158,26 @@ See `docs/adr/`:
 | P2 | multilingual packs and NER, remaining recognizer improvements, model registry |
 | P3 | embeddings, extra provider adapters, egress allow-lists, MCP enforcement, streamed tool restoration |
 | P4 | finer-grained packages, live-cluster chart verification, document-processing surface |
+
+---
+
+## Second-pass update (2026-12-19)
+
+Baseline `1199b5bd...`. Status changes after verification:
+
+- **Done:** session ownership + explicit manager override (`0019-session-ownership`);
+  conversation keys include the authenticated owner; explicit shared scope.
+- **Done:** resumable legacy-session migration, operator `migrate:sessions` command and a
+  fail-closed production startup guard.
+- **Done:** one shared policy pipeline (`privacy-pipeline.ts`) used by REST, proxy and
+  gateway; block and quarantine enforced before egress; gateway runs async NER.
+- **Done:** trusted tool registry with schema/path/entity/destination/principal limits.
+- **Done:** egress/SSRF policy for LLM providers (address classes, DNS, redirects).
+- **Done:** hard V8-timeout execution for untrusted regex (replaces "budget between
+  matches" as the primary control).
+- **Still open:** PostgreSQL metadata repositories, distributed quotas/streaming
+  accounting, production image/Compose validation, live-cluster Helm validation,
+  k6 execution, independent detection evaluation, real-client gateway compatibility,
+  MCP identity attestation/approval UI.
+- Docker/Helm/k6 items remain **blocked** in this environment; see
+  `RELEASE_BLOCKERS.md`.

@@ -1,11 +1,7 @@
 import { Recognizer, RecognizerResult } from '../engine/types';
+import { RegexBudgetExceededError, safeMatchAll } from './safe-regex';
 
-export class RegexBudgetExceededError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'RegexBudgetExceededError';
-  }
-}
+export { RegexBudgetExceededError } from './safe-regex';
 
 /** Wall-clock budget for one recognizer over one input, in milliseconds. */
 export function regexTimeBudgetMs(): number {
@@ -27,6 +23,11 @@ export interface PatternRecognizerOptions {
   contextScore?: number;
   /** How many characters around the match are searched for context. */
   contextWindow?: number;
+  /**
+   * Run this pattern inside an isolated V8 context with a hard timeout.
+   * Required for administrator-supplied patterns; built-ins stay fast.
+   */
+  isolated?: boolean;
 }
 
 /**
@@ -42,6 +43,7 @@ export class PatternRecognizer implements Recognizer {
   readonly patterns: PatternDefinition[];
   readonly contextScore: number;
   private readonly contextWindow: number;
+  private readonly isolated: boolean;
 
   constructor(
     name: string,
@@ -56,6 +58,7 @@ export class PatternRecognizer implements Recognizer {
     this.context = context;
     this.contextScore = options.contextScore ?? 0.85;
     this.contextWindow = options.contextWindow ?? 120;
+    this.isolated = options.isolated ?? false;
   }
 
   analyze(text: string): RecognizerResult[] {
@@ -63,34 +66,51 @@ export class PatternRecognizer implements Recognizer {
     const budget = regexTimeBudgetMs();
     const started = performance.now();
     for (const pattern of this.patterns) {
-      const regex = withGlobalFlag(pattern.regex);
-      for (const match of text.matchAll(regex)) {
-        const value = match[0];
-        if (!value || match.index === undefined) continue;
-        const start = match.index;
-        const end = start + value.length;
-        if (pattern.validate && !pattern.validate(value, text, start)) continue;
-        let score = pattern.score;
-        if (this.context.length && this.hasContext(text, start, end)) {
-          score = Math.min(1, Math.max(score, this.contextScore));
+      if (this.isolated) {
+        // Hard V8 watchdog timeout: a catastrophic exec is terminated, not
+        // merely noticed after it returns.
+        for (const match of safeMatchAll(pattern.regex, text)) {
+          this.collect(results, pattern, text, match.value, match.index);
         }
-        results.push({
-          entityType: this.supportedEntity,
-          start,
-          end,
-          score,
-          recognizer: this.name,
-          metadata: { pattern: pattern.name },
-        });
-        if (performance.now() - started > budget) {
-          throw new RegexBudgetExceededError(
-            `Recognizer '${this.name}' exceeded its ${budget}ms regex budget; ` +
-              'the pattern is too expensive for this input.',
-          );
+      } else {
+        const regex = withGlobalFlag(pattern.regex);
+        for (const match of text.matchAll(regex)) {
+          if (!match[0] || match.index === undefined) continue;
+          this.collect(results, pattern, text, match[0], match.index);
         }
+      }
+      if (performance.now() - started > budget) {
+        throw new RegexBudgetExceededError(
+          `Recognizer '${this.name}' exceeded its ${budget}ms regex budget; ` +
+            'the pattern is too expensive for this input.',
+        );
       }
     }
     return results;
+  }
+
+  private collect(
+    results: RecognizerResult[],
+    pattern: PatternDefinition,
+    text: string,
+    value: string,
+    start: number,
+  ): void {
+    if (!value) return;
+    const end = start + value.length;
+    if (pattern.validate && !pattern.validate(value, text, start)) return;
+    let score = pattern.score;
+    if (this.context.length && this.hasContext(text, start, end)) {
+      score = Math.min(1, Math.max(score, this.contextScore));
+    }
+    results.push({
+      entityType: this.supportedEntity,
+      start,
+      end,
+      score,
+      recognizer: this.name,
+      metadata: { pattern: pattern.name },
+    });
   }
 
   private hasContext(text: string, start: number, end: number): boolean {

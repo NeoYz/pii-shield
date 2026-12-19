@@ -102,3 +102,24 @@ test('per-entity thresholds override the global threshold', () => {
   assert.equal(filtered.anonymizedText, text);
   assert.equal(filtered.entities.length, 0);
 });
+
+test('redact is irreversible and retains no reverse mapping', () => {
+  const text = 'Email rahul.sharma@example.com or call +91 98450 12345.';
+  const result = engine.anonymize(text, {
+    strategies: { EMAIL_ADDRESS: 'redact', PHONE_NUMBER: 'redact' },
+  });
+  assert.match(result.anonymizedText, /\[REDACTED_EMAIL_ADDRESS\]/);
+  assert.match(result.anonymizedText, /\[REDACTED_PHONE_NUMBER\]/);
+  assert.ok(!result.anonymizedText.includes('rahul.sharma@example.com'));
+  assert.ok(!result.anonymizedText.includes('98450'));
+  assert.deepEqual(result.entityMapping, {});
+  assert.deepEqual(result.hashMapping, {});
+  assert.deepEqual(result.encryptMapping, {});
+  const restored = engine.deanonymize(
+    result.anonymizedText,
+    result.entityMapping,
+    result.hashMapping,
+    result.encryptMapping,
+  );
+  assert.equal(restored, result.anonymizedText, 'nothing can be restored');
+});

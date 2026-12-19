@@ -92,6 +92,21 @@ export class PiiVault {
     return typeof token === 'string' && token.startsWith(`${VERSION}.`);
   }
 
+  /** Master key ids this vault can currently decrypt (current + old keys). */
+  keyIds(): string[] {
+    return [...this.keysById.keys()].sort();
+  }
+
+  hasKeyId(keyId: string): boolean {
+    return this.keysById.has(keyId);
+  }
+
+  /** Key id embedded in a versioned token, or null for legacy/plaintext. */
+  keyIdOfToken(token: string): string | null {
+    if (!this.isEncrypted(token)) return null;
+    return token.split('.')[1] ?? null;
+  }
+
   /** Encrypt a value for one tenant/record/field. */
   encrypt(plaintext: string, context: VaultContext): string {
     const key = this.tenantKey(this.current.key, context.projectId);

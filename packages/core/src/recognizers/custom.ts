@@ -92,7 +92,7 @@ export function buildCustomRecognizer(
     entry.supported_entity,
     patterns,
     entry.context ?? [],
-    { contextScore: entry.context_score ?? 0.85 },
+    { contextScore: entry.context_score ?? 0.85, isolated: true },
   );
 }
 

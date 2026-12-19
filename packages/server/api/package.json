@@ -13,6 +13,7 @@
     "lint": "tsc --noEmit",
     "test": "ENCRYPTION_BACKEND=aes tsx --test test/*.test.ts",
     "test:pqc": "ENCRYPTION_BACKEND=pqc tsx --test test/pqc.test.ts test/tenant-encryption.test.ts",
+    "migrate:sessions": "tsx scripts/migrate-sessions.ts",
     "bench": "tsx bench/run.ts"
   },
   "dependencies": {

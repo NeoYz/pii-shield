@@ -13,6 +13,7 @@ export * from './engine/restoration';
 export * from './engine/global-allow-list';
 export * from './engine/ner-backend';
 export * from './recognizers/pattern-recognizer';
+export * from './recognizers/safe-regex';
 export * from './recognizers/regex-safety';
 export * from './recognizers/standard';
 export * from './recognizers/india';

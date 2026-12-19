@@ -1,5 +1,9 @@
 import { PiiEngine } from '@pii-shield/core';
-import { AnonymizeOptions, AnonymizeResult } from '@pii-shield/core';
+import {
+  AnonymizeOptions,
+  AnonymizeResult,
+  DetectedEntity,
+} from '@pii-shield/core';
 import { AnonymizationPolicy } from './policy';
 import {
   anonymizeState,
@@ -115,19 +119,59 @@ export class AsyncConversation {
     callback: (anonymize: (text: string) => string) => T,
     extra: AnonymizeOptions = {},
   ): Promise<T> {
+    return this.withStateDetailed((anonymize) => callback(anonymize), extra);
+  }
+
+  /**
+   * Like {@link withState}, but the callback also receives every entity found
+   * during the turn (before the state is persisted). Throwing from the
+   * callback - for example on a `block` policy action - leaves the stored
+   * conversation untouched.
+   *
+   * Per-call `extra` options extend the shared ones; list/strategy fields are
+   * merged instead of overwritten.
+   */
+  async withStateDetailed<T>(
+    callback: (
+      anonymize: (text: string, extra?: AnonymizeOptions) => string,
+      entities: DetectedEntity[],
+    ) => T,
+    extra: AnonymizeOptions = {},
+  ): Promise<T> {
     const state =
       (await this.store.load(this.conversationId)) ?? new ConversationState();
     applyPlaceholderNamespace(state, this.placeholderNamespace);
-    const output = callback(
-      (text) =>
-        anonymizeState({
-          engine: this.engine,
-          state,
-          text,
-          policy: this.policy,
-          extra,
-        }).anonymizedText,
-    );
+    const entities: DetectedEntity[] = [];
+    const anonymize = (
+      text: string,
+      perCall: AnonymizeOptions = {},
+    ): string => {
+      const result = anonymizeState({
+        engine: this.engine,
+        state,
+        text,
+        policy: this.policy,
+        extra: {
+          ...extra,
+          ...perCall,
+          entityTypeAllowList: [
+            ...(extra.entityTypeAllowList ?? []),
+            ...(perCall.entityTypeAllowList ?? []),
+          ],
+          entityKeywordAllowList: {
+            ...(extra.entityKeywordAllowList ?? {}),
+            ...(perCall.entityKeywordAllowList ?? {}),
+          },
+          strategies: {
+            ...(extra.strategies ?? {}),
+            ...(perCall.strategies ?? {}),
+          },
+        },
+      });
+      entities.push(...result.entities);
+      return result.anonymizedText;
+    };
+    const output = callback(anonymize, entities);
     await this.store.save(this.conversationId, state, this.ttl);
     return output;
   }

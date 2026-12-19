@@ -168,3 +168,16 @@ cd packages/server/api
 bun run bench -- --repeats=3
 bun run bench -- --json --out ../../../docs/audit/benchmark-latest.json
 ```
+
+---
+
+## Second-pass note (2026-12-19)
+
+The benchmark was re-executed on the baseline commit and reproduced the numbers
+above exactly (51 entries / 180 labelled entities, overall precision 97.7%,
+recall 93.3%, F1 95.5%, multilingual F1 99.1%, round-trip restoration 51/51).
+
+This corpus is a **regression benchmark**, not an independent evaluation: it is
+small, synthetic, and shares generators with development material. No claim of
+production generalization is made. An independent held-out evaluation is still
+missing (see `DETECTION_EVALUATION.md`).

@@ -629,6 +629,10 @@ export function assignReplacement(
       state.encryptMapping[token] = value;
       return token;
     }
+    case 'redact': {
+      // Irreversible: no reverse mapping is retained.
+      return `[REDACTED_${entityType}]`;
+    }
     case 'mask': {
       // Reversible only while the masked value is unambiguous: widen the
       // visible suffix until it no longer collides with another original.

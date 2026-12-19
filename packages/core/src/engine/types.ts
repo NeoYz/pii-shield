@@ -1,4 +1,5 @@
-export type Strategy = 'replace' | 'hash' | 'encrypt' | 'fake' | 'mask';
+export type Strategy =
+  'replace' | 'hash' | 'encrypt' | 'fake' | 'mask' | 'redact';
 
 export const STRATEGIES: Strategy[] = [
   'replace',

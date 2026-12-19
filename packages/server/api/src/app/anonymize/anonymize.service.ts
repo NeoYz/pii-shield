@@ -1,17 +1,17 @@
 import {
-  BadRequestException,
   ForbiddenException,
-  HttpException,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PiiService } from '../pii/pii.service';
 import { AppsService } from '../apps/apps.service';
-import { SessionsRepository } from '../sessions/sessions.repository';
+import {
+  SessionAccess,
+  SessionsRepository,
+} from '../sessions/sessions.repository';
 import { AnonymizeDto, DeanonymizeDto, DetectDto } from './anonymize.dto';
-import { AnonymizeOptions, Recognizer, Strategy } from '@pii-shield/core';
+import { AnonymizeOptions, Recognizer } from '@pii-shield/core';
 import { TelemetryService } from '../telemetry/telemetry.service';
 import { NerCoordinator } from '../pii/recognizers/ner-coordinator';
 import { AppResponse } from '../apps/apps.dto';
@@ -20,31 +20,17 @@ import { RecognizerRegistryService } from '../recognizers/recognizer-registry.se
 import { NerModelService } from '../pii/ner-model.service';
 import { PolicyService } from '../policy/policy.service';
 import { EffectivePolicy } from '../policy/policy-engine';
-import { STRATEGY_STRENGTH } from '../policy/policy.models';
+import {
+  assertDetectionCoverage,
+  assertPolicyActions,
+  buildPrivacyOptions,
+  recognizersForPolicy,
+} from '../policy/privacy-pipeline';
 
-/**
- * A request may only *narrow* an administrator-defined allow-list. When the
- * application policy defines none, the request is free to provide one; when
- * it does, request entries outside it are ignored (a caller must never be
- * able to exempt an entity the admin required to be anonymized).
- */
-export function narrowAllowList(
-  administrator: string[],
-  requested: string[],
-): string[] {
-  if (!administrator.length) return requested;
-  const allowed = new Set(administrator.map((item) => item.toLowerCase()));
-  return requested.filter((item) => allowed.has(item.toLowerCase()));
-}
-
-export function narrowTypeAllowList(
-  administrator: string[],
-  requested: string[],
-): string[] {
-  if (!administrator.length) return requested;
-  const allowed = new Set(administrator);
-  return requested.filter((item) => allowed.has(item));
-}
+export {
+  narrowAllowList,
+  narrowTypeAllowList,
+} from '../policy/privacy-pipeline';
 
 /**
  * Only restore tokens that were actually issued in this session's anonymized
@@ -75,7 +61,11 @@ export class AnonymizeService {
     private readonly policies: PolicyService,
   ) {}
 
-  async anonymize(dto: AnonymizeDto, appIdHeader?: string) {
+  async anonymize(
+    dto: AnonymizeDto,
+    appIdHeader?: string,
+    ownerId = 'anonymous',
+  ) {
     const appId = appIdHeader ?? '';
     const span = this.telemetry.startSpan('pii_shield.anonymize', {
       'pii.language': dto.language ?? 'en',
@@ -123,6 +113,7 @@ export class AnonymizeService {
 
       const session = this.sessions.save({
         appId,
+        ownerId,
         anonymizedText: result.anonymizedText,
         entityMapping: result.entityMapping,
         hashMapping: result.hashMapping,
@@ -212,7 +203,11 @@ export class AnonymizeService {
     }
   }
 
-  deanonymize(dto: DeanonymizeDto, appIdHeader?: string) {
+  deanonymize(
+    dto: DeanonymizeDto,
+    appIdHeader?: string,
+    access: SessionAccess = {},
+  ) {
     const appId = appIdHeader ?? '';
     const span = this.telemetry.startSpan('pii_shield.deanonymize', {
       'pii.record_id': dto.id,
@@ -222,7 +217,7 @@ export class AnonymizeService {
     try {
       this.resolveApp(appIdHeader);
 
-      const record = this.sessions.get(dto.id);
+      const record = this.sessions.get(dto.id, access);
       if (!record) {
         throw new NotFoundException(
           `No anonymization session found for id '${dto.id}'. Sessions expire after ${this.sessions.ttl} seconds.`,
@@ -272,87 +267,24 @@ export class AnonymizeService {
     app: AppResponse | null,
     policy: EffectivePolicy,
   ): AnonymizeOptions {
-    let allowList = [
-      ...(app?.allowList ?? []),
-      ...narrowAllowList(app?.allowList ?? [], dto.allowList ?? []),
-    ];
-    if (policy.allowList !== undefined) {
-      const permitted = new Set(
-        policy.allowList.map((item) => item.toLowerCase()),
-      );
-      allowList = allowList.filter((item) => permitted.has(item.toLowerCase()));
-    }
-
-    let entityTypeAllowList = [
-      ...new Set([
-        ...(app?.entityTypeAllowList ?? []),
-        ...narrowTypeAllowList(
-          app?.entityTypeAllowList ?? [],
-          dto.entityTypeAllowList ?? [],
-        ),
-      ]),
-    ];
-    if (policy.entityTypeAllowList !== undefined) {
-      const permitted = new Set(policy.entityTypeAllowList);
-      entityTypeAllowList = entityTypeAllowList.filter((item) =>
-        permitted.has(item),
-      );
-    }
-
-    // Never let a lower layer weaken a configured strategy.
-    const strategies: Record<string, Strategy> = {
-      ...((app?.config ?? {}) as Record<string, Strategy>),
-    };
-    for (const [entity, strategy] of Object.entries(policy.strategies)) {
-      const existing = strategies[entity];
-      if (
-        !existing ||
-        STRATEGY_STRENGTH[strategy] > STRATEGY_STRENGTH[existing]
-      ) {
-        strategies[entity] = strategy;
-      }
-    }
-
-    const floor = this.pii.scoreThreshold;
-    const configuredThreshold = Math.max(
-      policy.defaultConfidenceThreshold ?? 0,
-      policy.scoreThreshold ?? 0,
-    );
-    const entityThresholds = Object.fromEntries(
-      Object.entries(policy.confidenceThresholds).map(([entity, value]) => [
-        entity,
-        Math.max(value, floor),
-      ]),
-    );
-
-    return {
-      allowList,
-      entityTypeAllowList,
-      entityKeywordAllowList: app?.entityKeywordAllowList ?? {},
-      strategies,
-      ...(configuredThreshold > 0
-        ? { scoreThreshold: Math.max(configuredThreshold, floor) }
-        : {}),
-      ...(Object.keys(entityThresholds).length ? { entityThresholds } : {}),
-    };
+    return buildPrivacyOptions({
+      app,
+      policy,
+      recognizers: this.registry.recognizersForCurrentProject(),
+      baseRecognizers: this.pii.baseRecognizers,
+      baseScoreThreshold: this.pii.scoreThreshold,
+      requestAllowList: dto.allowList,
+      requestEntityTypeAllowList: dto.entityTypeAllowList,
+    });
   }
 
   /** Mandatory recognizers run even if an override disabled them. */
   private recognizersFor(policy: EffectivePolicy): Recognizer[] {
-    const recognizers = this.registry.recognizersForCurrentProject();
-    for (const name of policy.mandatoryRecognizers) {
-      if (recognizers.some((recognizer) => recognizer.name === name)) continue;
-      const base = this.pii.baseRecognizers.find(
-        (recognizer) => recognizer.name === name,
-      );
-      if (!base) {
-        throw new BadRequestException(
-          `Mandatory recognizer '${name}' is not available in this deployment.`,
-        );
-      }
-      recognizers.push(base);
-    }
-    return recognizers;
+    return recognizersForPolicy({
+      policy,
+      recognizers: this.registry.recognizersForCurrentProject(),
+      baseRecognizers: this.pii.baseRecognizers,
+    });
   }
 
   /** Enforce the policy's minimum fraction of healthy detection backends. */
@@ -361,40 +293,18 @@ export class AnonymizeService {
     app: AppResponse | null,
     failures: number,
   ): void {
-    const required = policy.minimumDetectionCoverage ?? 0;
-    if (required <= 0) return;
-    const requested = app?.nerBackends?.length
-      ? app.nerBackends
-      : this.ner.backends;
-    if (!requested.length) return;
-    const succeeded = Math.max(0, requested.length - failures);
-    if (succeeded / requested.length < required) {
-      throw new ServiceUnavailableException(
-        `Required detection coverage not met (${succeeded}/${requested.length} backends healthy, policy requires ${(required * 100).toFixed(0)}%).`,
-      );
-    }
+    assertDetectionCoverage(
+      policy,
+      app?.nerBackends?.length ? app.nerBackends : this.ner.backends,
+      failures,
+    );
   }
 
-  /** Block the request without echoing the sensitive text. */
+  /** Block or quarantine without echoing the sensitive text. */
   private assertNotBlocked(
     policy: EffectivePolicy,
     entities: Array<{ entityType: string }>,
   ): void {
-    const blocked = [
-      ...new Set(
-        entities
-          .map((entity) => entity.entityType)
-          .filter((entityType) => policy.actions[entityType] === 'block'),
-      ),
-    ];
-    if (!blocked.length) return;
-    throw new HttpException(
-      {
-        message: 'Request blocked by privacy policy.',
-        entityTypes: blocked,
-        statusCode: 422,
-      },
-      422,
-    );
+    assertPolicyActions(policy, entities);
   }
 }

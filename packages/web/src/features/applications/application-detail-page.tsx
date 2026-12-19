@@ -54,11 +54,12 @@ type Tab = 'strategies' | 'allow-lists' | 'ner' | 'danger';
 
 const STRATEGY_HINTS: Record<Strategy, string> = {
   replace: 'Replace with a numbered placeholder ({{TYPE_n}}) — reversible.',
-  hash: 'Replace with a SHA3-256 hash — one-way, not reversible.',
+  hash: 'Replace with a tenant-scoped HMAC pseudonym. Restoration needs the retained mapping.',
   encrypt:
     'Replace with an encrypted token — reversible via the session mapping.',
   fake: 'Replace with realistic fake data of the same type.',
   mask: 'Keep the last 4 characters, mask the rest (best-effort reversible).',
+  redact: 'Irreversibly redact with [REDACTED_TYPE] — no mapping is kept.',
 };
 
 const NER_BACKEND_LABELS: Record<string, { label: string; hint: string }> = {
