@@ -22,6 +22,19 @@ export class InsecureConfigurationError extends Error {
   }
 }
 
+export const DEFAULT_CORS_ORIGIN = 'http://localhost:5173';
+
+/**
+ * Browser origins allowed by CORS and CSRF checks. One shared definition so
+ * the two checks can never disagree.
+ */
+export function corsOriginList(raw?: string | null): string[] {
+  return (raw ?? DEFAULT_CORS_ORIGIN)
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+}
+
 const KNOWN_DEFAULT_SECRETS = new Set([
   'change-me-in-production',
   'change-me-auth-jwt-secret',

@@ -24,6 +24,19 @@ const guard = new CsrfOriginGuard(
 );
 const COOKIE = 'pii_refresh=refresh-token';
 
+test('the development default origin is trusted when CORS_ORIGIN is unset', () => {
+  const defaultGuard = new CsrfOriginGuard(new ConfigService({}));
+  assert.equal(
+    defaultGuard.canActivate(
+      context('POST', {
+        cookie: COOKIE,
+        origin: 'http://localhost:5173',
+      }),
+    ),
+    true,
+  );
+});
+
 test('requests without the refresh cookie are not CSRF-checked', () => {
   assert.equal(guard.canActivate(context('POST', {})), true);
 });

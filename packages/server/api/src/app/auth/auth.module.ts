@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
 import { RedisThrottlerStorage } from '../security/redis-throttler.storage';
+import { SecurityModule } from '../security/security.module';
 import { UsersModule } from '../users/users.module';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
@@ -23,6 +24,7 @@ import { PlatformModule } from '../platform/platform.module';
   imports: [
     UsersModule,
     ThrottlerModule.forRootAsync({
+      imports: [SecurityModule],
       inject: [ConfigService, RedisThrottlerStorage],
       useFactory: (_config: ConfigService, storage: RedisThrottlerStorage) => ({
         throttlers: [{ ttl: 60_000, limit: 120 }],
@@ -42,7 +44,6 @@ import { PlatformModule } from '../platform/platform.module';
     OidcLoginService,
     OidcStateRepository,
     CsrfOriginGuard,
-    RedisThrottlerStorage,
     PasswordResetRepository,
     PasswordResetService,
   ],

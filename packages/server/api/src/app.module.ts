@@ -24,6 +24,7 @@ import { PolicyModule } from './app/policy/policy.module';
 import { UsersModule } from './app/users/users.module';
 import { BillingModule } from './app/billing/billing.module';
 import { ProjectsModule } from './app/projects/projects.module';
+import { SecurityModule } from './app/security/security.module';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { ProjectsModule } from './app/projects/projects.module';
     UsersModule,
     BillingModule,
     ProjectsModule,
+    SecurityModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

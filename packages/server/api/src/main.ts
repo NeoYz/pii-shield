@@ -14,6 +14,7 @@ import { DEFAULT_ENCRYPT_BACKEND, initPqc } from '@pii-shield/core';
 import { initPrivacyRedact } from './app/pii/recognizers/privacy-redact';
 import {
   assertSecurityConfig,
+  corsOriginList,
   environmentName,
   parseTrustProxy,
 } from './app/config/security-config';
@@ -66,7 +67,7 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks();
 
   app.enableCors({
-    origin: (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(','),
+    origin: corsOriginList(process.env.CORS_ORIGIN),
     credentials: true,
   });
   app.useGlobalPipes(

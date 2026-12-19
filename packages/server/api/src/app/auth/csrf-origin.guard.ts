@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { parseCookies, REFRESH_COOKIE } from '../helper/cookies';
+import { corsOriginList } from '../config/security-config';
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -35,7 +36,7 @@ export class CsrfOriginGuard implements CanActivate {
     if (!cookies[REFRESH_COOKIE]) return true;
 
     const allowed = trustedOrigins(
-      this.config.get<string>('CORS_ORIGIN') ?? '',
+      corsOriginList(this.config.get<string>('CORS_ORIGIN')).join(','),
     );
     const origin = requestOrigin(request.headers);
     if (!origin || !allowed.has(origin)) {
