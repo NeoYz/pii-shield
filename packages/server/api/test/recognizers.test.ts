@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PiiEngine } from '../src/app/pii/engine/engine';
+import { PiiEngine } from '@pii-shield/core';
 import { createDefaultRecognizers } from '../src/app/pii/recognizers';
 
 const engine = new PiiEngine(createDefaultRecognizers());

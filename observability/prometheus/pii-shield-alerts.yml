@@ -1,0 +1,63 @@
+# Prometheus alert rules for PII Shield.
+#
+# Metric names assume the OTel Prometheus exporter naming convention
+# (`pii.auth.failures` -> `pii_auth_failures_total`). Wire this file into the
+# Prometheus/Mimir ruler of your observability stack; the labels/annotations
+# deliberately contain no tenant or PII data.
+
+groups:
+  - name: pii-shield-security
+    rules:
+      - alert: PiiShieldAuthFailureSpike
+        expr: sum(rate(pii_auth_failures_total[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Elevated authentication/authorization failures
+          description: More than 5 rejected auth attempts per second for 5 minutes.
+
+      - alert: PiiShieldDetectorFailures
+        expr: sum by (detector) (rate(pii_detector_failures_total[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: A PII detection backend is failing
+          description: Detector {{ $labels.detector }} has been failing for 10 minutes; requests may be degraded.
+
+      - alert: PiiShieldDetectorLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le, detector) (rate(pii_detector_duration_bucket[5m]))) > 2000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Detection latency p95 above 2s
+          description: Detector {{ $labels.detector }} p95 latency exceeds 2 seconds.
+
+      - alert: PiiShieldVaultLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le, operation) (rate(pii_vault_duration_bucket[5m]))) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: PII vault operation p95 above 100ms
+          description: Vault {{ $labels.operation }} is slow; check the database and key provider.
+
+      - alert: PiiShieldErrorRateHigh
+        expr: sum(rate(pii_errors_total{error_type="internal"}[5m])) > 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Elevated internal error rate in PII Shield
+          description: More than 1 internal error per second for 5 minutes.
+
+      - alert: PiiShieldMemoryHigh
+        expr: process_memory_usage_bytes > 1.5e9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: PII Shield process memory above 1.5 GB
+          description: Check conversation/session bounds and NER model memory.

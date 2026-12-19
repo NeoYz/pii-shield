@@ -1,0 +1,27 @@
+{
+  "name": "@pii-shield/core",
+  "version": "0.1.0",
+  "description": "Framework-independent PII detection and anonymization engine",
+  "private": true,
+  "license": "MIT",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "lint": "tsc --noEmit",
+    "serve": "tsc -p tsconfig.json --watch"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "^0.8.0",
+    "compromise": "^14.14.0",
+    "js-yaml": "^5.6.0"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

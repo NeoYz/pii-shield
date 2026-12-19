@@ -1,5 +1,5 @@
-import { DetectionError } from '../../../sdk/errors';
-import { RecognizerResult } from '../engine/types';
+import { DetectionError } from '@pii-shield/sdk';
+import { RecognizerResult } from '@pii-shield/core';
 import { assertSafeOutboundUrl } from '../../helper/ssrf';
 
 /**

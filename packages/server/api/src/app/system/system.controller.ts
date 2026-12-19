@@ -6,6 +6,7 @@ import {
   HttpCode,
   Post,
   Put,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service';
 import {
@@ -24,6 +25,7 @@ import { NerCoordinator } from '../pii/recognizers/ner-coordinator';
 import { NerModelService } from '../pii/ner-model.service';
 import { RecognizerRegistryService } from '../recognizers/recognizer-registry.service';
 import { UpdateNerModelDto } from './ner-model.dto';
+import { DatabaseService } from '../database/database.service';
 
 @Controller()
 export class SystemController {
@@ -36,6 +38,7 @@ export class SystemController {
     private readonly ner: NerCoordinator,
     private readonly nerModels: NerModelService,
     private readonly registry: RecognizerRegistryService,
+    private readonly database: DatabaseService,
   ) {}
 
   @Get('health')
@@ -43,6 +46,18 @@ export class SystemController {
   health(): { status: string } {
     // Liveness probe: always public, no database or auth dependency.
     return { status: 'ok' };
+  }
+
+  @Get('ready')
+  @Public()
+  ready(): { status: string } {
+    // Readiness probe: the process can serve traffic only with a usable DB.
+    try {
+      this.database.db.prepare('SELECT 1').get();
+      return { status: 'ready' };
+    } catch {
+      throw new ServiceUnavailableException('Database is not ready');
+    }
   }
 
   @Get('me')

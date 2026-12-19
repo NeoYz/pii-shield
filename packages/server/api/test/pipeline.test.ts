@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RecognizerResult } from '../src/app/pii/engine/types';
+import { RecognizerResult } from '@pii-shield/core';
 import {
   dedupeResults,
   extendPersonOverInitials,
   mergeAdjacentPersonTokens,
   normalizePersonTitles,
   splitAtLineBreaks,
-} from '../src/app/pii/engine/pipeline';
+} from '@pii-shield/core';
 
 function entity(
   entityType: string,

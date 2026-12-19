@@ -43,7 +43,8 @@
     }
   },
   "scripts": {
-    "assets": "node scripts/copy-assets.mjs"
+    "assets": "node scripts/copy-assets.mjs",
+    "test": "node --test test/*.test.js"
   },
   "devDependencies": {
     "jsbarcode": "^3.12.3",

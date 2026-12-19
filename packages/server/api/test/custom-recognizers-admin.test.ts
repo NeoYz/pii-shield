@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { DatabaseService } from '../src/app/database/database.service';
 import { CustomRecognizersRepository } from '../src/app/custom-recognizers/custom-recognizers.repository';
 import { CustomRecognizersService } from '../src/app/custom-recognizers/custom-recognizers.service';
-import { PiiEngine } from '../src/app/pii/engine/engine';
+import { PiiEngine } from '@pii-shield/core';
 import { PiiService } from '../src/app/pii/pii.service';
 import { createDefaultRecognizers } from '../src/app/pii/recognizers';
 import { AuditRepository, AuditService } from '../src/app/audit/audit.service';

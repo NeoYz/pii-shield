@@ -1,5 +1,5 @@
 import { Global, Module } from '@nestjs/common';
-import { PiiEngine } from './engine/engine';
+import { PiiEngine } from '@pii-shield/core';
 import { createDefaultRecognizers } from './recognizers';
 import { PiiService } from './pii.service';
 import { LlmNerRecognizer, llmNerSettingsFromEnv } from './recognizers/llm-ner';
@@ -15,6 +15,12 @@ import {
   presidioNerSettingsFromEnv,
 } from './recognizers/presidio-ner';
 import { NerCoordinator } from './recognizers/ner-coordinator';
+import {
+  LlmNerBackend,
+  NER_BACKENDS,
+  PresidioNerBackend,
+  TransformersNerBackend,
+} from './recognizers/ner-backends';
 import { NerModelService } from './ner-model.service';
 
 @Global()
@@ -56,6 +62,23 @@ import { NerModelService } from './ner-model.service';
     {
       provide: PresidioNerRecognizer,
       useFactory: () => new PresidioNerRecognizer(presidioNerSettingsFromEnv()),
+    },
+    {
+      provide: NER_BACKENDS,
+      useFactory: (
+        llm: LlmNerRecognizer,
+        transformers: TransformersNerRecognizer,
+        presidio: PresidioNerRecognizer,
+      ) => [
+        new LlmNerBackend(llm),
+        new TransformersNerBackend(transformers),
+        new PresidioNerBackend(presidio),
+      ],
+      inject: [
+        LlmNerRecognizer,
+        TransformersNerRecognizer,
+        PresidioNerRecognizer,
+      ],
     },
     NerCoordinator,
     NerModelService,

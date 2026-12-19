@@ -6,6 +6,7 @@ import { PDFDocument } from 'pdf-lib';
 import { renderRedactions } from '../render/effects.js';
 import { PDF_SCALE } from './loader.js';
 import { verifyImageClean } from './metadata.js';
+import { verifyRedactedPdf } from './verify.js';
 
 const toBlob = (canvas, type, quality) =>
   new Promise((res, rej) =>
@@ -53,18 +54,9 @@ export async function exportPdf(pages, { style, strength }) {
   const bytes = await doc.save({ useObjectStreams: false });
   const blob = new Blob([bytes], { type: 'application/pdf' });
 
-  // Verify: reopen and make sure the info dictionary is empty.
-  const check = await PDFDocument.load(bytes, { updateMetadata: false });
-  const clean = ![
-    check.getAuthor(),
-    check.getTitle(),
-    check.getCreator(),
-    check.getProducer(),
-    check.getSubject(),
-    check.getKeywords(),
-    check.getCreationDate(),
-    check.getModificationDate(),
-  ].some((v) => v !== undefined && v !== null && v !== '');
+  // Verify the structural invariants: fresh pages, no metadata, no
+  // annotations, embedded files or text/font layers.
+  const clean = await verifyRedactedPdf(bytes, pages.length);
   return { blob, ext: 'pdf', clean };
 }
 

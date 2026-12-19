@@ -55,14 +55,19 @@ export class FinetunedModelsRepository {
     );
   }
 
-  create(input: Omit<FinetunedModel, 'id' | 'createdAt'>): FinetunedModel {
+  create(
+    input: Omit<FinetunedModel, 'id' | 'createdAt'>,
+    projectId = this.tenant.projectId,
+  ): FinetunedModel {
     const existing = this.database.db
-      .prepare('SELECT id FROM finetuned_models WHERE name = ?')
-      .get(input.name) as { id: string } | undefined;
+      .prepare(
+        'SELECT id FROM finetuned_models WHERE name = ? AND project_id = ?',
+      )
+      .get(input.name, projectId) as { id: string } | undefined;
     if (existing) {
       this.database.db
-        .prepare('DELETE FROM finetuned_models WHERE id = ?')
-        .run(existing.id);
+        .prepare('DELETE FROM finetuned_models WHERE id = ? AND project_id = ?')
+        .run(existing.id, projectId);
     }
     const record: FinetunedModel = {
       ...input,
@@ -74,15 +79,15 @@ export class FinetunedModelsRepository {
         `INSERT INTO finetuned_models (id, name, base_model, model_id, path, job_id, created_at, project_id)
          VALUES (@id, @name, @baseModel, @modelId, @path, @jobId, @createdAt, @projectId)`,
       )
-      .run({ ...record, projectId: this.tenant.projectId });
+      .run({ ...record, projectId });
     return record;
   }
 
   delete(id: string): boolean {
     return (
       this.database.db
-        .prepare('DELETE FROM finetuned_models WHERE id = ?')
-        .run(id).changes > 0
+        .prepare('DELETE FROM finetuned_models WHERE id = ? AND project_id = ?')
+        .run(id, this.tenant.projectId).changes > 0
     );
   }
 }

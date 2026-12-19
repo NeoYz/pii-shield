@@ -8,6 +8,7 @@ import { Principal } from './principal';
 export const IS_PUBLIC_KEY = 'isPublic';
 export const REQUIRED_ROLE_KEY = 'requiredRole';
 export const PROJECT_ROLE_KEY = 'projectRole';
+export const REQUIRED_SCOPES_KEY = 'requiredScopes';
 
 export type RequiredRole =
   'authenticated' | 'user' | 'admin' | 'platform-admin';
@@ -44,3 +45,10 @@ export const CurrentPrincipal = createParamDecorator(
 /** Minimum role in the active project (owner > admin > member). Enforced by TenantInterceptor. */
 export const RequireProjectRole = (role: ProjectRoleRequirement) =>
   SetMetadata(PROJECT_ROLE_KEY, role);
+
+/**
+ * Endpoint scopes for API keys. A key with `*` always passes; a key with
+ * specific scopes is deny-by-default and needs one of the listed scopes.
+ */
+export const RequireScopes = (...scopes: string[]) =>
+  SetMetadata(REQUIRED_SCOPES_KEY, scopes);

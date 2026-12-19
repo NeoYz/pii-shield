@@ -1,9 +1,11 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createRemoteJWKSet, jwtVerify, JWTPayload } from 'jose';
+import { createHash, randomBytes } from 'node:crypto';
 import { UsersRepository } from '../users/users.repository';
 import { User } from '../users/users.models';
 import { AuditService } from '../audit/audit.service';
+import { OidcStateRepository } from './oidc-state.repository';
 import {
   AuthSession,
   LocalAuthService,
@@ -31,6 +33,14 @@ export interface OidcExchangeInput {
   code: string;
   codeVerifier: string;
   redirectUri: string;
+  /** Single-use state issued by {@link OidcLoginService.start}. */
+  state: string;
+}
+
+export interface OidcStartResult {
+  state: string;
+  nonce: string;
+  expiresIn: number;
 }
 
 /**
@@ -54,6 +64,7 @@ export class OidcLoginService {
     private readonly users: UsersRepository,
     private readonly localAuth: LocalAuthService,
     private readonly audit: AuditService,
+    private readonly states: OidcStateRepository,
   ) {}
 
   get issuer(): string | null {
@@ -95,12 +106,47 @@ export class OidcLoginService {
     }
   }
 
+  /**
+   * Issue a single-use OIDC `state` and `nonce`. The browser puts both in the
+   * authorization request; the callback returns `state`, which is consumed
+   * here and whose nonce must match the id_token.
+   */
+  start(): OidcStartResult {
+    if (!this.issuer || !this.clientId) {
+      throw new UnauthorizedException('OIDC is not configured.');
+    }
+    const ttlSeconds = Number(
+      this.config.get<string>('OIDC_STATE_TTL_SECONDS') ?? 600,
+    );
+    const expiresIn =
+      Number.isFinite(ttlSeconds) && ttlSeconds > 0
+        ? Math.min(ttlSeconds, 3600)
+        : 600;
+    const state = randomBytes(32).toString('base64url');
+    const nonce = randomBytes(16).toString('base64url');
+    this.states.create({
+      stateHash: hashState(state),
+      nonce,
+      expiresAt: Math.floor(Date.now() / 1000) + expiresIn,
+    });
+    return { state, nonce, expiresIn };
+  }
+
   async exchange(
     input: OidcExchangeInput,
     meta: RequestMeta,
   ): Promise<AuthSession> {
     if (!this.issuer || !this.clientId) {
       throw new UnauthorizedException('OIDC is not configured.');
+    }
+    // Consume first: a state is invalid after one attempt, even if the token
+    // exchange fails. This blocks replay of a captured callback.
+    const consumed = this.states.consume(
+      hashState(input.state ?? ''),
+      Math.floor(Date.now() / 1000),
+    );
+    if (!consumed) {
+      throw new UnauthorizedException('Invalid or expired OIDC state.');
     }
     const discovery = await this.discovery(this.issuer);
 
@@ -132,6 +178,9 @@ export class OidcLoginService {
     }
 
     const claims = await this.verifyIdToken(tokens.id_token, discovery);
+    if (String(claims.nonce ?? '') !== consumed.nonce) {
+      throw new UnauthorizedException('OIDC nonce does not match.');
+    }
     const user = this.resolveUser(claims);
     this.audit.record(
       'AUTH_SIGNED_IN',
@@ -214,4 +263,8 @@ function splitList(value: string): string[] {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function hashState(state: string): string {
+  return createHash('sha256').update(state).digest('hex');
 }

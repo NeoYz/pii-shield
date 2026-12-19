@@ -9,18 +9,26 @@ export interface ApiKeyRecord {
   name: string;
   prefix: string;
   role: ApiKeyRole;
+  /** When set, the key may only act for this application. */
+  appId: string | null;
+  /** Unix seconds; null = no expiry. */
+  expiresAt: number | null;
+  /** `['*']` = full role access; otherwise deny-by-default endpoint scopes. */
+  scopes: string[];
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
 }
 
-interface ApiKeyRow extends ApiKeyRecord {
+interface ApiKeyRow extends Omit<ApiKeyRecord, 'scopes'> {
   keyHash: string;
+  scopes: string;
 }
 
 const SELECT_API_KEY = `
-  SELECT id, name, prefix, role, key_hash AS keyHash,
-         created_at AS createdAt, last_used_at AS lastUsedAt, revoked_at AS revokedAt
+  SELECT id, name, prefix, role, key_hash AS keyHash, app_id AS appId,
+         expires_at AS expiresAt, scopes, created_at AS createdAt,
+         last_used_at AS lastUsedAt, revoked_at AS revokedAt
   FROM api_keys`;
 
 @Injectable()
@@ -44,10 +52,14 @@ export class ApiKeysRepository {
     ).map(toRecord);
   }
 
-  findActiveByHash(keyHash: string): ApiKeyRecord | null {
+  findActiveByHash(keyHash: string, nowSeconds: number): ApiKeyRecord | null {
     const row = this.database.db
-      .prepare(`${SELECT_API_KEY} WHERE key_hash = ? AND revoked_at IS NULL`)
-      .get(keyHash) as ApiKeyRow | undefined;
+      .prepare(
+        `${SELECT_API_KEY}
+         WHERE key_hash = ? AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > ?)`,
+      )
+      .get(keyHash, nowSeconds) as ApiKeyRow | undefined;
     return row ? toRecord(row) : null;
   }
 
@@ -56,22 +68,33 @@ export class ApiKeysRepository {
     keyHash: string;
     prefix: string;
     role: ApiKeyRole;
+    appId?: string | null;
+    expiresAt?: number | null;
+    scopes?: string[];
   }): ApiKeyRecord {
     const record: ApiKeyRecord = {
       id: randomUUID(),
       name: input.name,
       prefix: input.prefix,
       role: input.role,
+      appId: input.appId ?? null,
+      expiresAt: input.expiresAt ?? null,
+      scopes: input.scopes?.length ? [...input.scopes] : ['*'],
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
       revokedAt: null,
     };
     this.database.db
       .prepare(
-        `INSERT INTO api_keys (id, name, key_hash, prefix, role, created_at)
-         VALUES (@id, @name, @keyHash, @prefix, @role, @createdAt)`,
+        `INSERT INTO api_keys
+           (id, name, key_hash, prefix, role, app_id, expires_at, scopes, created_at)
+         VALUES (@id, @name, @keyHash, @prefix, @role, @appId, @expiresAt, @scopes, @createdAt)`,
       )
-      .run({ ...record, keyHash: input.keyHash });
+      .run({
+        ...record,
+        keyHash: input.keyHash,
+        scopes: JSON.stringify(record.scopes),
+      });
     return record;
   }
 
@@ -93,6 +116,15 @@ export class ApiKeysRepository {
 }
 
 function toRecord(row: ApiKeyRow): ApiKeyRecord {
-  const { keyHash: _keyHash, ...record } = row;
-  return record;
+  const { keyHash: _keyHash, scopes, ...record } = row;
+  return { ...record, scopes: parseScopes(scopes) };
+}
+
+function parseScopes(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.map(String) : ['*'];
+  } catch {
+    return ['*'];
+  }
 }

@@ -1,0 +1,279 @@
+{
+  "generatedAt": "2026-12-18T20:11:25.421Z",
+  "corpus": {
+    "entries": 51,
+    "entities": 180,
+    "byLanguage": {
+      "en": 30,
+      "fa": 11,
+      "ar": 5,
+      "mixed": 5
+    },
+    "byFormat": {
+      "text": 36,
+      "json": 5,
+      "ocr": 4,
+      "malformed": 6
+    }
+  },
+  "modelInitMs": 2.0505249999999933,
+  "quality": {
+    "overall": {
+      "truePositives": 168,
+      "falsePositives": 4,
+      "falseNegatives": 12,
+      "precision": 0.9767441860465116,
+      "recall": 0.9333333333333333,
+      "f1": 0.9545454545454545
+    },
+    "byEntity": {
+      "PERSON": {
+        "truePositives": 31,
+        "falsePositives": 0,
+        "falseNegatives": 4,
+        "precision": 1,
+        "recall": 0.8857142857142857,
+        "f1": 0.9393939393939393
+      },
+      "EMAIL_ADDRESS": {
+        "truePositives": 35,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "PHONE_NUMBER": {
+        "truePositives": 35,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "CREDIT_CARD": {
+        "truePositives": 8,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "IP_ADDRESS": {
+        "truePositives": 13,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "LOCATION": {
+        "truePositives": 16,
+        "falsePositives": 0,
+        "falseNegatives": 4,
+        "precision": 1,
+        "recall": 0.8,
+        "f1": 0.888888888888889
+      },
+      "IN_PIN_CODE": {
+        "truePositives": 0,
+        "falsePositives": 0,
+        "falseNegatives": 4,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0
+      },
+      "ADDRESS": {
+        "truePositives": 0,
+        "falsePositives": 4,
+        "falseNegatives": 0,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0
+      },
+      "IN_AADHAAR": {
+        "truePositives": 3,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "IN_PAN": {
+        "truePositives": 3,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "IR_NATIONAL_ID": {
+        "truePositives": 13,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "IR_SHEBA": {
+        "truePositives": 8,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "IR_POSTAL_CODE": {
+        "truePositives": 3,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      }
+    },
+    "byLanguage": {
+      "en": {
+        "truePositives": 75,
+        "falsePositives": 4,
+        "falseNegatives": 11,
+        "precision": 0.9493670886075949,
+        "recall": 0.872093023255814,
+        "f1": 0.9090909090909091
+      },
+      "fa": {
+        "truePositives": 54,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "ar": {
+        "truePositives": 20,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "mixed": {
+        "truePositives": 19,
+        "falsePositives": 0,
+        "falseNegatives": 1,
+        "precision": 1,
+        "recall": 0.95,
+        "f1": 0.9743589743589743
+      }
+    },
+    "byFormat": {
+      "text": {
+        "truePositives": 138,
+        "falsePositives": 4,
+        "falseNegatives": 10,
+        "precision": 0.971830985915493,
+        "recall": 0.9324324324324325,
+        "f1": 0.9517241379310345
+      },
+      "json": {
+        "truePositives": 20,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "ocr": {
+        "truePositives": 10,
+        "falsePositives": 0,
+        "falseNegatives": 2,
+        "precision": 1,
+        "recall": 0.8333333333333334,
+        "f1": 0.9090909090909091
+      },
+      "malformed": {
+        "truePositives": 0,
+        "falsePositives": 0,
+        "falseNegatives": 0,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0
+      }
+    }
+  },
+  "latency": {
+    "repeats": 3,
+    "full": {
+      "runs": 153,
+      "p50": 0.7298200000000179,
+      "p95": 1.6190859999999248,
+      "p99": 1.8822920000000067,
+      "max": 2.4681410000000596,
+      "mean": 0.800944509803919,
+      "throughputPerSecond": 1248.5259437570928
+    },
+    "regexOnly": {
+      "runs": 153,
+      "p50": 0.1865139999999883,
+      "p95": 0.3640949999999066,
+      "p99": 0.4316670000000613,
+      "max": 0.4479740000000447,
+      "mean": 0.20319888888888663,
+      "throughputPerSecond": 4921.286752442927
+    },
+    "oneKilobyte": {
+      "runs": 60,
+      "p50": 0.5475529999999935,
+      "p95": 0.8222959999999375,
+      "p99": 1.2558740000000626,
+      "max": 1.2558740000000626,
+      "mean": 0.5984260999999927,
+      "throughputPerSecond": 1671.0501096125522
+    }
+  },
+  "roundTrip": {
+    "total": 51,
+    "correct": 51,
+    "rate": 1,
+    "failedIds": []
+  },
+  "resources": {
+    "wallMs": 369.837204,
+    "cpuMs": 530.847,
+    "cpuUtilization": 1.435353161495348,
+    "rssBytes": 181940224,
+    "heapUsedBytes": 39766976
+  },
+  "objectives": [
+    {
+      "id": "structured-high-risk-recall",
+      "target": ">= 99%",
+      "measured": "100.0%",
+      "status": "met"
+    },
+    {
+      "id": "structured-high-risk-precision",
+      "target": ">= 98%",
+      "measured": "100.0%",
+      "status": "met"
+    },
+    {
+      "id": "multilingual-f1",
+      "target": ">= 90%",
+      "measured": "99.1%",
+      "status": "met"
+    },
+    {
+      "id": "round-trip",
+      "target": "100%",
+      "measured": "100.0%",
+      "status": "met"
+    },
+    {
+      "id": "regex-only-1kb-p95",
+      "target": "< 10 ms",
+      "measured": "0.82 ms",
+      "status": "met"
+    }
+  ]
+}

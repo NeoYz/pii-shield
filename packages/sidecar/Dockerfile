@@ -19,5 +19,11 @@ RUN if [ "$NLP_ENGINE" = "spacy" ]; then python -m spacy download en_core_web_lg
 
 COPY app.py .
 
+# Run as an unprivileged user; the model files are already readable.
+RUN groupadd --system sidecar \
+    && useradd --system --gid sidecar --uid 10002 --home-dir /app sidecar \
+    && chown -R sidecar:sidecar /app
+USER sidecar
+
 EXPOSE 5002
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "5002"]

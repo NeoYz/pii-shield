@@ -56,7 +56,13 @@ export class ApiKeysService implements OnModuleInit {
     return this.repository.list();
   }
 
-  create(input: { name: string; role: ApiKeyRole }): {
+  create(input: {
+    name: string;
+    role: ApiKeyRole;
+    appId?: string | null;
+    expiresAt?: number | null;
+    scopes?: string[];
+  }): {
     key: string;
     record: ApiKeyRecord;
   } {
@@ -67,13 +73,19 @@ export class ApiKeysService implements OnModuleInit {
       keyHash: hashToken(key),
       prefix: key.slice(0, 10),
       role: input.role,
+      appId: input.appId ?? null,
+      expiresAt: input.expiresAt ?? null,
+      scopes: input.scopes,
     });
     return { key, record };
   }
 
   authenticate(token: string): ApiKeyRecord | null {
     this.ensureSeeded();
-    const record = this.repository.findActiveByHash(hashToken(token));
+    const record = this.repository.findActiveByHash(
+      hashToken(token),
+      Math.floor(Date.now() / 1000),
+    );
     if (!record) return null;
     this.repository.touch(record.id);
     return record;

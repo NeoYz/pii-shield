@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PiiEngine } from '../src/app/pii/engine/engine';
+import { PiiEngine } from '@pii-shield/core';
 import { createDefaultRecognizers } from '../src/app/pii/recognizers';
 
 const engine = new PiiEngine(createDefaultRecognizers());
@@ -54,7 +54,7 @@ test('encrypt strategy produces a reversible token mapping', () => {
     strategies: { EMAIL_ADDRESS: 'encrypt' },
   });
   const [token] = Object.keys(result.encryptMapping);
-  assert.match(token, /^enc:/);
+  assert.match(token, /^encv1\./);
   assert.equal(
     engine.deanonymize(
       result.anonymizedText,
@@ -89,4 +89,16 @@ test('detect does not mutate the input text and reports offsets', () => {
   const aadhaar = entities.find((entity) => entity.entityType === 'IN_AADHAAR');
   assert.ok(aadhaar);
   assert.equal(text.slice(aadhaar.start, aadhaar.end), aadhaar.text);
+});
+
+test('per-entity thresholds override the global threshold', () => {
+  const text = 'Email rahul@example.com';
+  const normal = engine.anonymize(text);
+  assert.match(normal.anonymizedText, /\{\{EMAIL_ADDRESS_1\}\}/);
+
+  const filtered = engine.anonymize(text, {
+    entityThresholds: { EMAIL_ADDRESS: 1.01 },
+  });
+  assert.equal(filtered.anonymizedText, text);
+  assert.equal(filtered.entities.length, 0);
 });

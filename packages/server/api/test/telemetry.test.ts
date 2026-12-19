@@ -25,8 +25,15 @@ test('telemetry is a no-op when OTEL_ENABLED is not true', () => {
         12.5,
       );
       service.recordDeanonymize('app-1');
+      service.recordDetector('async_ner', 4.2);
+      service.recordDetectorFailure('presidio');
+      service.recordDegradedRequest('/proxy/chat');
+      service.recordVaultOperation('encrypt', 0.4);
+      service.recordAuthFailure('forbidden');
+      service.recordTokenUsage('/proxy/chat', 10, 5, 'ollama');
       service.recordError('/anonymize_unique', new Error('boom'));
       const span = service.startSpan('test-span', { key: 'value' });
+      service.recordSpanException(span, new Error('Rahul Sharma 9876543210'));
       span.end();
     });
   } finally {

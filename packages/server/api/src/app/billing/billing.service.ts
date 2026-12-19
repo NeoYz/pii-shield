@@ -26,6 +26,25 @@ import { parsePlatformSettings } from '../platform/platform.models';
 
 const SUBSCRIPTION_KEY = 'billing.subscription';
 const PLANS_KEY = 'billing.plans';
+const RESERVATION_TTL_SECONDS = 600;
+
+/**
+ * A quota hold acquired before doing billable work. `enforced=false` means the
+ * project has no hard cap and settlement falls back to plain recording.
+ */
+export interface QuotaHold {
+  id: string;
+  projectId: string;
+  enforced: boolean;
+  estimatedTokens: number;
+}
+
+const UNENFORCED_HOLD: QuotaHold = {
+  id: '',
+  projectId: '',
+  enforced: false,
+  estimatedTokens: 0,
+};
 
 @Injectable()
 export class BillingService {
@@ -71,16 +90,92 @@ export class BillingService {
     )
       return;
     const usage = this.summarize(this.planById(subscription.planId));
-    if (usage.totalTokens >= subscription.monthlyLimitTokens) {
-      throw new HttpException(
-        {
-          message: 'Monthly token limit reached for this project.',
-          error: 'Payment Required',
-          statusCode: 402,
-        },
-        HttpStatus.PAYMENT_REQUIRED,
-      );
+    const reserved = this.repository.reservedTokens(
+      this.tenant.projectId,
+      Math.floor(Date.now() / 1000),
+    );
+    if (usage.totalTokens + reserved >= subscription.monthlyLimitTokens) {
+      throw this.quotaExceeded();
     }
+  }
+
+  /**
+   * Atomically reserve tokens for an in-flight request. Concurrent requests
+   * serialize on the SQLite write lock, so they cannot all pass the limit
+   * check. The hold must be settled or released.
+   */
+  reserve(input: {
+    appId: string;
+    endpoint: string;
+    text?: string;
+    estimatedTokens?: number;
+  }): QuotaHold {
+    const subscription = this.subscription();
+    if (
+      !subscription.monthlyLimitTokens ||
+      subscription.monthlyLimitTokens <= 0
+    ) {
+      return UNENFORCED_HOLD;
+    }
+    const estimatedTokens = Math.max(
+      1,
+      Math.floor(input.estimatedTokens ?? estimateTokens(input.text ?? '')),
+    );
+    const reservation = this.repository.reserve({
+      projectId: this.tenant.projectId,
+      appId: input.appId,
+      endpoint: input.endpoint,
+      estimatedTokens,
+      monthlyLimit: subscription.monthlyLimitTokens,
+      periodStart: this.periodStart(),
+      ttlSeconds: RESERVATION_TTL_SECONDS,
+    });
+    if (!reservation) throw this.quotaExceeded();
+    return {
+      id: reservation.id,
+      projectId: reservation.projectId,
+      enforced: true,
+      estimatedTokens: reservation.estimatedTokens,
+    };
+  }
+
+  /**
+   * Settle a hold with actual usage. Idempotent for enforced holds: replaying
+   * a settlement never double-bills.
+   */
+  settle(
+    hold: QuotaHold | undefined,
+    input: {
+      appId: string;
+      endpoint: string;
+      text: string;
+      outputText?: string;
+      provider?: string;
+      inputTokens?: number;
+      outputTokens?: number;
+    },
+  ): UsageEvent | null {
+    if (!hold?.enforced) {
+      return this.record(input);
+    }
+    const plan = this.planById(this.subscription().planId);
+    const inputTokens = input.inputTokens ?? estimateTokens(input.text);
+    const outputTokens =
+      input.outputTokens ??
+      (input.outputText ? estimateTokens(input.outputText) : 0);
+    return this.repository.settle(hold.id, {
+      projectId: hold.projectId,
+      provider: input.provider ?? 'pii-engine',
+      inputTokens,
+      outputTokens,
+      costUsd: costForTokens(inputTokens + outputTokens, plan),
+    });
+  }
+
+  /** Drop a hold when the request fails before settlement. */
+  release(hold: QuotaHold | undefined): void {
+    if (!hold?.enforced) return;
+    this.repository.release(hold.id, hold.projectId);
   }
 
   usageEvents(limit = 50): UsageEvent[] {
@@ -203,13 +298,24 @@ export class BillingService {
     }
   }
 
-  private summarize(plan: BillingPlan): UsageSummary {
+  private quotaExceeded(): HttpException {
+    return new HttpException(
+      {
+        message: 'Monthly token limit reached for this project.',
+        error: 'Payment Required',
+        statusCode: 402,
+      },
+      HttpStatus.PAYMENT_REQUIRED,
+    );
+  }
+
+  private periodStart(): string {
     const now = new Date();
-    const periodStart = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      1,
-    ).toISOString();
+    return new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  }
+
+  private summarize(plan: BillingPlan): UsageSummary {
+    const periodStart = this.periodStart();
     const events = this.repository.findSince(periodStart);
     const totalTokens = events.reduce(
       (sum, event) => sum + event.inputTokens + event.outputTokens,

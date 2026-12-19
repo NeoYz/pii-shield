@@ -284,3 +284,46 @@ export interface Invitation {
   acceptedAt: string | null;
   createdAt: string;
 }
+
+export interface PolicyVersion {
+  id: string;
+  scopeType: 'platform' | 'project' | 'application' | 'request';
+  scopeId: string;
+  projectId: string;
+  version: number;
+  status: 'draft' | 'published' | 'superseded';
+  document: Record<string, unknown>;
+  createdBy: string;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+export interface PolicyDecision {
+  index: number;
+  entityType: string;
+  decision:
+    'allow' | 'redact' | 'tokenize' | 'block' | 'quarantine' | 'transform';
+  strategy?: string;
+  reason: string;
+}
+
+export interface PolicySimulation {
+  blocked: boolean;
+  quarantined: boolean;
+  transformed: number;
+  allowed: number;
+  decisions: PolicyDecision[];
+}
+
+export interface PolicyChange {
+  path: string;
+  kind: 'added' | 'removed' | 'changed';
+  from?: unknown;
+  to?: unknown;
+}
+
+export interface PolicyDiff {
+  from: number;
+  to: number;
+  changes: PolicyChange[];
+}

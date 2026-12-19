@@ -10,10 +10,41 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import fastifySwagger from '@fastify/swagger';
 import fastifySwaggerUi from '@fastify/swagger-ui';
 import { AppModule } from './app.module';
-import { DEFAULT_ENCRYPT_BACKEND, initPqc } from './app/pii/engine/operators';
+import { DEFAULT_ENCRYPT_BACKEND, initPqc } from '@pii-shield/core';
 import { initPrivacyRedact } from './app/pii/recognizers/privacy-redact';
+import {
+  assertSecurityConfig,
+  environmentName,
+  parseTrustProxy,
+} from './app/config/security-config';
+
+function loadDotEnv(): void {
+  try {
+    process.loadEnvFile?.('.env');
+  } catch {
+    // No .env file: the process environment is authoritative.
+  }
+}
+
+function bodyLimit(): number {
+  const value = Number(process.env.BODY_LIMIT ?? 1_048_576);
+  return Number.isFinite(value) && value > 0
+    ? Math.min(value, 52_428_800)
+    : 1_048_576;
+}
 
 async function bootstrap(): Promise<void> {
+  loadDotEnv();
+  const environment = environmentName();
+  assertSecurityConfig({ get: (key: string) => process.env[key] }, environment);
+  if (environment !== 'production') {
+    Logger.warn(
+      `Running in ${environment} mode: development defaults are allowed. ` +
+        'Set PII_SHIELD_ENV=production for fail-closed configuration.',
+      'Bootstrap',
+    );
+  }
+
   if (DEFAULT_ENCRYPT_BACKEND === 'pqc') {
     await initPqc();
   }
@@ -25,10 +56,14 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({
-      trustProxy: true,
-      bodyLimit: Number(process.env.BODY_LIMIT ?? 1_048_576),
+      trustProxy: parseTrustProxy(
+        process.env.TRUST_PROXY,
+        environment,
+      ) as unknown as string | boolean | string[],
+      bodyLimit: bodyLimit(),
     }),
   );
+  app.enableShutdownHooks();
 
   app.enableCors({
     origin: (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(','),
@@ -73,7 +108,7 @@ async function bootstrap(): Promise<void> {
   const port = Number(process.env.PORT ?? 8000);
   await app.listen(port, '0.0.0.0');
   Logger.log(
-    `PII Shield API listening on http://localhost:${port}`,
+    `PII Shield API listening on http://localhost:${port} (${environment})`,
     'Bootstrap',
   );
 }

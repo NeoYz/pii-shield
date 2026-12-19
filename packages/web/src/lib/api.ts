@@ -59,8 +59,11 @@ export async function refreshSession(): Promise<boolean> {
           `${baseUrl.replace(/\/$/, '')}/auth/refresh`,
           {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refreshToken: auth.refreshToken }),
+            body: JSON.stringify(
+              auth.refreshToken ? { refreshToken: auth.refreshToken } : {},
+            ),
           },
         );
         if (!response.ok) {

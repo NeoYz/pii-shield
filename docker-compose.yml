@@ -1,9 +1,16 @@
+# Development / local evaluation stack.
+# Defaults are deliberately convenient and are NOT safe for production.
+# Use docker-compose.production.yml for a hardened deployment.
+
 services:
   api:
-    build: ./packages/server/api
+    build:
+      context: .
+      dockerfile: packages/server/api/Dockerfile
     ports:
       - '8000:8000'
     environment:
+      NODE_ENV: development
       PORT: 8000
       DATABASE_PATH: /data/pii-shield.db
       SESSION_TTL_SECONDS: 86400
@@ -11,7 +18,7 @@ services:
       AUTH_ENABLED: 'false'
       # API_KEY_USER: user-dev-key
       # API_KEY_ADMIN: admin-dev-key
-      ENCRYPTION_SECRET: change-me-in-production
+      ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:-dev-only-change-me-please-32-chars}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://lgtm:4318}
       TRANSFORMERS_NER_ENABLED: ${TRANSFORMERS_NER_ENABLED:-false}
@@ -22,9 +29,11 @@ services:
     restart: unless-stopped
 
   admin:
-    build: ./packages/web
+    build:
+      context: .
+      dockerfile: packages/web/Dockerfile
     ports:
-      - '5173:80'
+      - '5173:8080'
     depends_on:
       - api
     restart: unless-stopped

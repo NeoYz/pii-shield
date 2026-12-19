@@ -13,6 +13,11 @@ import { migration0010Projects } from './0010-projects';
 import { migration0011ProjectSettings } from './0011-project-settings';
 import { migration0012ApiKeys } from './0012-api-keys';
 import { migration0013AuthEmails } from './0013-auth-emails';
+import { migration0014QuotaReservations } from './0014-quota-reservations';
+import { migration0015ApiKeyBinding } from './0015-api-key-binding';
+import { migration0016OidcStates } from './0016-oidc-states';
+import { migration0017ApiKeyScopes } from './0017-api-key-scopes';
+import { migration0018PolicyVersions } from './0018-policy-versions';
 
 export const migrations: DatabaseMigration[] = [
   migration0001InitialSchema,
@@ -27,6 +32,11 @@ export const migrations: DatabaseMigration[] = [
   migration0011ProjectSettings,
   migration0012ApiKeys,
   migration0013AuthEmails,
+  migration0014QuotaReservations,
+  migration0015ApiKeyBinding,
+  migration0016OidcStates,
+  migration0017ApiKeyScopes,
+  migration0018PolicyVersions,
 ];
 
 export type { DatabaseMigration };

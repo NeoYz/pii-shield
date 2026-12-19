@@ -16,6 +16,7 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "test:pqc": "turbo run test:pqc --filter=pii-shield-api",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint:eslint": "eslint .",
@@ -31,7 +32,7 @@
     "typescript-eslint": "8.76.0"
   },
   "overrides": {
-    "path-to-regexp": "8.3.0",
+    "path-to-regexp": "8.4.0",
     "content-disposition": "0.5.4"
   },
   "trustedDependencies": [

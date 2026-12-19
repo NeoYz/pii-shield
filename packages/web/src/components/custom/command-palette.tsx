@@ -12,8 +12,8 @@ import {
   CommandSeparator,
 } from '../ui/command';
 import { useApi } from '../../hooks/use-api';
-import { AppRecord } from '../../lib/types';
-import { NAV_ITEMS } from '../../lib/navigation';
+import { AppRecord, MeResponse } from '../../lib/types';
+import { visibleNavItems } from '../../lib/navigation';
 import { toggleTheme } from '../../lib/theme';
 import { clearAuth, getAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
@@ -28,6 +28,7 @@ export function CommandPalette({
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { data: apps } = useApi<AppRecord[]>('/apps');
+  const meApi = useApi<MeResponse>('/me');
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -54,7 +55,7 @@ export function CommandPalette({
         <CommandEmpty>{t('No results found.')}</CommandEmpty>
 
         <CommandGroup heading={t('Navigation')}>
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          {visibleNavItems(meApi.data).map(({ to, label, icon: Icon }) => (
             <CommandItem
               key={to}
               value={`${label} ${t(label)} ${to}`}

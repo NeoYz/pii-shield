@@ -7,7 +7,7 @@ import {
   UpdateAppConfigDto,
 } from './apps.dto';
 import { AuditService } from '../audit/audit.service';
-import { DEFAULT_STRATEGIES } from '../pii/engine/operators';
+import { DEFAULT_STRATEGIES } from '@pii-shield/core';
 import { TelemetryService } from '../telemetry/telemetry.service';
 
 @Injectable()

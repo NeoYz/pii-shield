@@ -10,7 +10,7 @@ import { TenantService } from '../projects/tenant.service';
 import { SettingsRepository } from '../settings/settings.repository';
 import { parsePlatformSettings } from '../platform/platform.models';
 import { entityAllowedInPack, RegionPackId } from '../pii/recognizers/packs';
-import { Recognizer } from '../pii/engine/types';
+import { Recognizer } from '@pii-shield/core';
 import {
   buildCustomRecognizer,
   CustomRecognizerConfig,

@@ -1,4 +1,4 @@
-import { RecognizerResult } from '../engine/types';
+import { RecognizerResult } from '@pii-shield/core';
 import { resolve } from 'node:path';
 
 /**

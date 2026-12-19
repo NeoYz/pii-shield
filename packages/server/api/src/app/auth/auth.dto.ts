@@ -62,6 +62,11 @@ export class OidcExchangeDto {
 
   @IsString()
   redirectUri!: string;
+
+  /** Single-use state returned by `POST /auth/oidc/start`. */
+  @IsString()
+  @MinLength(16)
+  state!: string;
 }
 
 export class ForgotPasswordDto {

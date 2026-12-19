@@ -1,0 +1,12 @@
+apiVersion: v2
+name: pii-shield
+description: PII Shield - AI privacy gateway and data-loss-prevention platform
+type: application
+version: 0.1.0
+appVersion: '0.1.0'
+keywords:
+  - pii
+  - privacy
+  - dlp
+  - llm
+  - anonymization

@@ -121,14 +121,14 @@ test('refresh rotates the token and sign-out revokes it', async () => {
   const rotated = await local.refresh(first.refreshToken, {});
   await assert.rejects(
     () => local.refresh(first.refreshToken, {}),
-    /Invalid or expired/,
+    /Invalid or expired|revoked/,
   );
   assert.ok(rotated.accessToken);
 
   local.signOut(rotated.refreshToken);
   await assert.rejects(
     () => local.refresh(rotated.refreshToken, {}),
-    /Invalid or expired/,
+    /Invalid or expired|revoked/,
   );
   db.onModuleDestroy();
 });
@@ -151,7 +151,7 @@ test('changing the password revokes refresh tokens', async () => {
   });
   await assert.rejects(
     () => local.refresh(session.refreshToken, {}),
-    /Invalid or expired/,
+    /Invalid or expired|revoked/,
   );
   await assert.rejects(
     () =>

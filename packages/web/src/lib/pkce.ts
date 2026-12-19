@@ -21,8 +21,4 @@ export async function createPkcePair(): Promise<{
   return { verifier, challenge: base64Url(new Uint8Array(digest)) };
 }
 
-export function createState(): string {
-  return base64Url(crypto.getRandomValues(new Uint8Array(16)));
-}
-
 export const OIDC_STORAGE_KEY = 'pii-shield.oidc';

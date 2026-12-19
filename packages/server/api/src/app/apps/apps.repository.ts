@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { TenantService } from '../projects/tenant.service';
 import { AppResponse } from './apps.dto';
-import { DEFAULT_STRATEGIES } from '../pii/engine/operators';
-import { Strategy } from '../pii/engine/types';
+import { DEFAULT_STRATEGIES } from '@pii-shield/core';
+import { Strategy } from '@pii-shield/core';
 
 interface AppRow {
   appId: string;
@@ -124,8 +124,8 @@ export class AppsRepository {
 
   delete(appId: string): boolean {
     const result = this.database.db
-      .prepare('DELETE FROM apps WHERE app_id = ?')
-      .run(appId);
+      .prepare('DELETE FROM apps WHERE app_id = ? AND project_id = ?')
+      .run(appId, this.tenant.projectId);
     return result.changes > 0;
   }
 

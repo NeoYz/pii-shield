@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { PiiEngine } from './engine/engine';
+import { PiiEngine } from '@pii-shield/core';
 import {
   AnonymizeOptions,
   AnonymizeResult,
   DetectedEntity,
   Recognizer,
-} from './engine/types';
+} from '@pii-shield/core';
 
 @Injectable()
 export class PiiService {
@@ -17,6 +17,11 @@ export class PiiService {
 
   get supportedEntities(): string[] {
     return this.engine.supportedEntities;
+  }
+
+  /** Configured global confidence floor (policy layers may only raise it). */
+  get scoreThreshold(): number {
+    return this.engine.defaultScoreThreshold;
   }
 
   /**

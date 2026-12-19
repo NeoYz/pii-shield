@@ -13,9 +13,17 @@
         "package.json"
       ]
     },
-    "lint": {},
-    "test": {},
+    "lint": {
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "dependsOn": ["^build"]
+    },
+    "test:pqc": {
+      "dependsOn": ["^build"]
+    },
     "serve": {
+      "dependsOn": ["^build"],
       "cache": false,
       "persistent": true
     },

@@ -10,7 +10,7 @@ import { usePlatform } from '../../hooks/use-platform';
 import { api, errorMessage } from '../../lib/api';
 import { saveAuth } from '../../lib/auth';
 import { AuthSession, AuthStatus, OidcConfig } from '../../lib/types';
-import { createPkcePair, createState, OIDC_STORAGE_KEY } from '../../lib/pkce';
+import { createPkcePair, OIDC_STORAGE_KEY } from '../../lib/pkce';
 
 export default function SignInPage() {
   const { t } = useTranslation();
@@ -41,24 +41,39 @@ export default function SignInPage() {
     ) {
       return;
     }
-    const { verifier, challenge } = await createPkcePair();
-    const state = createState();
-    sessionStorage.setItem(
-      OIDC_STORAGE_KEY,
-      JSON.stringify({ verifier, state, redirectUri: config.redirectUri }),
-    );
-    const params = new URLSearchParams({
-      response_type: 'code',
-      client_id: config.clientId,
-      redirect_uri: config.redirectUri,
-      scope: config.scopes ?? 'openid profile email',
-      state,
-      code_challenge: challenge,
-      code_challenge_method: 'S256',
-    });
-    window.location.assign(
-      `${config.authorizationEndpoint}?${params.toString()}`,
-    );
+    try {
+      // State and nonce are issued and validated by the API; the browser
+      // only carries them through the IdP redirect.
+      const { state, nonce } = await api<{ state: string; nonce: string }>(
+        '/auth/oidc/start',
+        { method: 'POST' },
+      );
+      const { verifier, challenge } = await createPkcePair();
+      sessionStorage.setItem(
+        OIDC_STORAGE_KEY,
+        JSON.stringify({
+          verifier,
+          state,
+          nonce,
+          redirectUri: config.redirectUri,
+        }),
+      );
+      const params = new URLSearchParams({
+        response_type: 'code',
+        client_id: config.clientId,
+        redirect_uri: config.redirectUri,
+        scope: config.scopes ?? 'openid profile email',
+        state,
+        nonce,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+      });
+      window.location.assign(
+        `${config.authorizationEndpoint}?${params.toString()}`,
+      );
+    } catch (cause) {
+      toast(errorMessage(cause), 'error');
+    }
   };
 
   const submit = async (event: FormEvent) => {

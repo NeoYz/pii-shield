@@ -34,9 +34,10 @@ import { Principal } from './principal';
 import { AuthTokensService } from './auth-tokens.service';
 import { OidcLoginService } from './oidc-login.service';
 import { PasswordResetService } from './password-reset.service';
+import { CsrfOriginGuard } from './csrf-origin.guard';
 
 @Controller('auth')
-@UseGuards(ThrottlerGuard)
+@UseGuards(ThrottlerGuard, CsrfOriginGuard)
 export class AuthController {
   constructor(
     private readonly auth: LocalAuthService,
@@ -55,6 +56,13 @@ export class AuthController {
   @Public()
   oidcConfig() {
     return this.oidc.uiConfig();
+  }
+
+  @Post('oidc/start')
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  oidcStart() {
+    return this.oidc.start();
   }
 
   @Post('oidc/exchange')
@@ -150,8 +158,12 @@ export class AuthController {
 }
 
 function requestMeta(request: FastifyRequest): RequestMeta {
+  const rawBootstrap = request.headers['x-bootstrap-token'];
   return {
     userAgent: request.headers['user-agent'] ?? '',
     ip: request.ip,
+    bootstrapToken: Array.isArray(rawBootstrap)
+      ? rawBootstrap[0]
+      : rawBootstrap,
   };
 }

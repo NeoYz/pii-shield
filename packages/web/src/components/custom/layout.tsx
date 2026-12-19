@@ -12,7 +12,7 @@ import { SidebarUser } from './sidebar-user';
 import { CommandPalette } from './command-palette';
 import { ProjectSwitcher } from './project-switcher';
 import { usePlatform } from '../../hooks/use-platform';
-import { NAV_ITEMS } from '../../lib/navigation';
+import { NAV_ITEMS, visibleNavItems } from '../../lib/navigation';
 import { ChevronRight, Moon, Search, ShieldCheck, Sun } from 'lucide-react';
 import { api, ApiError, getSettings } from '../../lib/api';
 import { MeResponse } from '../../lib/types';
@@ -99,6 +99,8 @@ export default function Layout() {
   const isActive = (to: string, end?: boolean) =>
     end ? location.pathname === to : location.pathname.startsWith(to);
 
+  const navItems = visibleNavItems(me);
+
   const activeLabel =
     NAV_ITEMS.find(({ to, end }) => isActive(to, end))?.label ?? 'Console';
 
@@ -122,7 +124,7 @@ export default function Layout() {
               <SidebarGroupLabel>{t('Console')}</SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+                  {navItems.map(({ to, label, icon: Icon, end }) => (
                     <SidebarMenuItem key={to}>
                       <SidebarMenuButton
                         asChild

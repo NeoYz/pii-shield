@@ -12,6 +12,11 @@ import {
 } from '../src/app/pii/recognizers/presidio-ner';
 import { NerCoordinator } from '../src/app/pii/recognizers/ner-coordinator';
 import {
+  LlmNerBackend,
+  PresidioNerBackend,
+  TransformersNerBackend,
+} from '../src/app/pii/recognizers/ner-backends';
+import {
   LlmNerRecognizer,
   llmNerSettingsFromEnv,
 } from '../src/app/pii/recognizers/llm-ner';
@@ -166,7 +171,11 @@ test('NerCoordinator merges enabled backends and survives failures', async () =>
     stubFetch([{ entity_type: 'LOCATION', start: 39, end: 45, score: 0.8 }]),
   );
 
-  const coordinator = new NerCoordinator(llm, transformers, presidio);
+  const coordinator = new NerCoordinator([
+    new LlmNerBackend(llm),
+    new TransformersNerBackend(transformers),
+    new PresidioNerBackend(presidio),
+  ]);
   assert.deepEqual(coordinator.backends, ['llm', 'transformers', 'presidio']);
   const results = await coordinator.analyze(text);
   const types = results.map((result) => result.entityType).sort();
@@ -174,15 +183,21 @@ test('NerCoordinator merges enabled backends and survives failures', async () =>
 });
 
 test('NerCoordinator is inert when no backend is enabled', async () => {
-  const coordinator = new NerCoordinator(
-    new LlmNerRecognizer(llmNerSettingsFromEnv({} as NodeJS.ProcessEnv)),
-    new TransformersNerRecognizer(
-      transformersNerSettingsFromEnv({} as NodeJS.ProcessEnv),
+  const coordinator = new NerCoordinator([
+    new LlmNerBackend(
+      new LlmNerRecognizer(llmNerSettingsFromEnv({} as NodeJS.ProcessEnv)),
     ),
-    new PresidioNerRecognizer(
-      presidioNerSettingsFromEnv({} as NodeJS.ProcessEnv),
+    new TransformersNerBackend(
+      new TransformersNerRecognizer(
+        transformersNerSettingsFromEnv({} as NodeJS.ProcessEnv),
+      ),
     ),
-  );
+    new PresidioNerBackend(
+      new PresidioNerRecognizer(
+        presidioNerSettingsFromEnv({} as NodeJS.ProcessEnv),
+      ),
+    ),
+  ]);
   assert.deepEqual(coordinator.backends, []);
   assert.deepEqual(await coordinator.analyze(text), []);
 });

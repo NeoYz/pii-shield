@@ -166,7 +166,7 @@ export class FinetuneService implements OnModuleInit, OnModuleDestroy {
     writeFileSync(datasetPath, job.dataset);
     const outputDir = join(jobDir, 'output');
 
-    this.repository.markRunning(job.id);
+    this.repository.markRunning(job.id, job.projectId);
     this.currentJobId = job.id;
 
     const args = [
@@ -196,6 +196,7 @@ export class FinetuneService implements OnModuleInit, OnModuleDestroy {
     this.repository.appendLog(
       job.id,
       `$ ${this.pythonBin} ${args.join(' ')}\n`,
+      job.projectId,
     );
 
     let child: ChildProcess;
@@ -205,7 +206,12 @@ export class FinetuneService implements OnModuleInit, OnModuleDestroy {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (cause) {
-      this.repository.finish(job.id, 'failed', { error: String(cause) });
+      this.repository.finish(
+        job.id,
+        'failed',
+        { error: String(cause) },
+        job.projectId,
+      );
       this.currentJobId = null;
       this.pump();
       return;
@@ -214,18 +220,31 @@ export class FinetuneService implements OnModuleInit, OnModuleDestroy {
 
     const consume = (chunk: Buffer) => {
       const text = chunk.toString('utf8');
-      this.repository.appendLog(job.id, text);
+      // Continuations of a cross-project worker must carry the job's tenant
+      // explicitly: the ambient AsyncLocalStorage context is not a contract.
+      this.repository.appendLog(job.id, text, job.projectId);
       for (const match of text.matchAll(/PROGRESS\s+(\d+(?:\.\d+)?)/g)) {
-        this.repository.setProgress(job.id, Number(match[1]));
+        this.repository.setProgress(job.id, Number(match[1]), job.projectId);
       }
     };
     child.stdout?.on('data', consume);
     child.stderr?.on('data', consume);
 
     child.on('error', (cause) => {
-      this.repository.appendLog(job.id, `\n[spawn error] ${cause.message}\n`);
-      if (this.repository.findById(job.id)?.status === 'running') {
-        this.repository.finish(job.id, 'failed', { error: cause.message });
+      this.repository.appendLog(
+        job.id,
+        `\n[spawn error] ${cause.message}\n`,
+        job.projectId,
+      );
+      if (
+        this.repository.findById(job.id, job.projectId)?.status === 'running'
+      ) {
+        this.repository.finish(
+          job.id,
+          'failed',
+          { error: cause.message },
+          job.projectId,
+        );
       }
       this.child = null;
       this.currentJobId = null;
@@ -233,7 +252,7 @@ export class FinetuneService implements OnModuleInit, OnModuleDestroy {
     });
 
     child.on('close', (code, signal) => {
-      const current = this.repository.findById(job.id);
+      const current = this.repository.findById(job.id, job.projectId);
       this.child = null;
       this.currentJobId = null;
 
@@ -241,9 +260,14 @@ export class FinetuneService implements OnModuleInit, OnModuleDestroy {
         if (code === 0) {
           this.complete(job, outputDir);
         } else {
-          this.repository.finish(job.id, 'failed', {
-            error: `Trainer exited with ${code !== null ? `code ${code}` : `signal ${signal}`}`,
-          });
+          this.repository.finish(
+            job.id,
+            'failed',
+            {
+              error: `Trainer exited with ${code !== null ? `code ${code}` : `signal ${signal}`}`,
+            },
+            job.projectId,
+          );
         }
       }
       this.pump();
@@ -266,17 +290,25 @@ export class FinetuneService implements OnModuleInit, OnModuleDestroy {
     cpSync(outputDir, targetDir, { recursive: true });
 
     const modelId = `local-ft/${job.outputName}`;
-    this.models.create({
-      name: job.outputName,
-      baseModel: job.baseModel,
-      modelId,
-      path: targetDir,
-      jobId: job.id,
-    });
-    this.repository.finish(job.id, 'completed', {
-      artifactPath: targetDir,
-      progress: 100,
-    });
+    this.models.create(
+      {
+        name: job.outputName,
+        baseModel: job.baseModel,
+        modelId,
+        path: targetDir,
+        jobId: job.id,
+      },
+      job.projectId,
+    );
+    this.repository.finish(
+      job.id,
+      'completed',
+      {
+        artifactPath: targetDir,
+        progress: 100,
+      },
+      job.projectId,
+    );
     this.audit.record(
       'FINETUNE_MODEL_REGISTERED',
       job.id,

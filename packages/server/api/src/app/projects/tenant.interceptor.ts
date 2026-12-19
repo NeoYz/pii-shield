@@ -16,7 +16,7 @@ import {
   ProjectRoleRequirement,
 } from '../auth/auth.decorators';
 import { ProjectRole } from './projects.models';
-
+import { DEFAULT_PROJECT_ID } from './projects.models';
 const ROLE_RANK: Record<ProjectRole, number> = {
   member: 1,
   admin: 2,
@@ -28,6 +28,70 @@ export function satisfiesProjectRole(
   required: ProjectRoleRequirement,
 ): boolean {
   return role !== null && ROLE_RANK[role] >= ROLE_RANK[required];
+}
+
+export interface ProjectLookup {
+  findById(id: string): unknown;
+  isMember(projectId: string, userId: string): boolean;
+  findMembershipsForUser(userId: string): Array<{ id: string }>;
+  findAll(): Array<{ id: string }>;
+}
+
+/**
+ * Resolve the tenant for one request.
+ *
+ * A caller-supplied `X-Project-Id` is only accepted when the principal is a
+ * member of that project (platform admins bypass). An authenticated principal
+ * with no membership never falls back to another tenant's project: that would
+ * turn an empty membership list into cross-tenant access.
+ *
+ * The legacy default project is only used in open mode (authentication
+ * disabled), where there is no principal identity to isolate.
+ */
+export function resolveProjectId({
+  requested,
+  principal,
+  projects,
+}: {
+  requested?: string;
+  principal?: Principal;
+  projects: ProjectLookup;
+}): string {
+  const authenticated = Boolean(principal && principal.kind !== 'anonymous');
+  const isPlatformAdmin = Boolean(principal?.isPlatformAdmin);
+
+  if (requested) {
+    if (!projects.findById(requested)) {
+      throw new NotFoundException(`Project '${requested}' not found.`);
+    }
+    if (authenticated && !isPlatformAdmin) {
+      if (!principal?.subject) {
+        throw new ForbiddenException(
+          'Authenticated principal has no subject; project access denied.',
+        );
+      }
+      if (!projects.isMember(requested, principal.subject)) {
+        throw new ForbiddenException(`No access to project '${requested}'.`);
+      }
+    }
+    return requested;
+  }
+
+  if (authenticated && !isPlatformAdmin) {
+    if (!principal?.subject) {
+      throw new ForbiddenException(
+        'Authenticated principal has no project membership.',
+      );
+    }
+    const first = projects.findMembershipsForUser(principal.subject)[0];
+    if (first) return first.id;
+    throw new ForbiddenException(
+      'Authenticated principal has no project membership.',
+    );
+  }
+
+  const first = projects.findAll()[0];
+  return first?.id ?? DEFAULT_PROJECT_ID;
 }
 
 @Injectable()
@@ -43,7 +107,11 @@ export class TenantInterceptor implements NestInterceptor {
     const principal = request.principal as Principal | undefined;
     const rawHeader = request.headers['x-project-id'];
     const requested = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-    const projectId = this.resolveProject({ requested, principal });
+    const projectId = resolveProjectId({
+      requested,
+      principal,
+      projects: this.projects,
+    });
 
     const required = this.reflector.getAllAndOverride<ProjectRoleRequirement>(
       PROJECT_ROLE_KEY,
@@ -61,38 +129,12 @@ export class TenantInterceptor implements NestInterceptor {
     }
 
     request.projectId = projectId;
-    return this.tenant.run(projectId, () => next.handle());
-  }
-
-  private resolveProject({
-    requested,
-    principal,
-  }: {
-    requested?: string;
-    principal?: Principal;
-  }): string {
-    if (requested) {
-      if (!this.projects.findById(requested)) {
-        throw new NotFoundException(`Project '${requested}' not found.`);
-      }
-      if (principal?.subject && !principal.isPlatformAdmin) {
-        const isMember = this.projects.isMember(requested, principal.subject);
-        if (!isMember) {
-          throw new ForbiddenException(`No access to project '${requested}'.`);
-        }
-      }
-      return requested;
-    }
-
-    if (principal?.subject && !principal.isPlatformAdmin) {
-      const first = this.projects.findMembershipsForUser(principal.subject)[0];
-      if (first) return first.id;
-    }
-    if (principal?.isPlatformAdmin) {
-      const first = this.projects.findAll()[0];
-      if (first) return first.id;
-    }
-    const fallback = this.projects.findAll()[0];
-    return fallback?.id ?? '00000000-0000-0000-0000-000000000001';
+    // Subscribe *inside* the AsyncLocalStorage scope: `next.handle()` only
+    // creates the Observable, and Nest subscribes after intercept() returns.
+    // Wrapping the subscription keeps tenant context alive for the handler,
+    // promises and RxJS continuations.
+    return new Observable((subscriber) =>
+      this.tenant.run(projectId, () => next.handle().subscribe(subscriber)),
+    );
   }
 }

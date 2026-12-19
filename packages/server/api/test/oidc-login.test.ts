@@ -10,6 +10,7 @@ import { RefreshTokensRepository } from '../src/app/auth/refresh-tokens.reposito
 import { AuthTokensService } from '../src/app/auth/auth-tokens.service';
 import { LocalAuthService } from '../src/app/auth/local-auth.service';
 import { OidcLoginService } from '../src/app/auth/oidc-login.service';
+import { OidcStateRepository } from '../src/app/auth/oidc-state.repository';
 import { AuditRepository, AuditService } from '../src/app/audit/audit.service';
 
 const ISSUER = 'https://idp.example';
@@ -33,18 +34,26 @@ async function setup() {
   );
   const { port } = jwksServer.address() as AddressInfo;
 
-  const idToken = await new SignJWT({
-    email: 'Sso.User@Example.com',
-    name: 'SSO User',
-    roles: ['platform-admin'],
-  })
-    .setProtectedHeader({ alg: 'RS256', kid: 'oidc-test' })
-    .setSubject('idp-user-1')
-    .setIssuer(ISSUER)
-    .setAudience(CLIENT_ID)
-    .setIssuedAt()
-    .setExpirationTime('5m')
-    .sign(privateKey);
+  let idToken = '';
+  const signIdToken = async (
+    claims: Record<string, unknown> = {},
+  ): Promise<string> => {
+    idToken = await new SignJWT({
+      email: 'Sso.User@Example.com',
+      name: 'SSO User',
+      roles: ['platform-admin'],
+      ...claims,
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'oidc-test' })
+      .setSubject('idp-user-1')
+      .setIssuer(ISSUER)
+      .setAudience(CLIENT_ID)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(privateKey);
+    return idToken;
+  };
+  await signIdToken();
 
   const tokenRequests: URLSearchParams[] = [];
   const fetchStub = (async (
@@ -95,21 +104,39 @@ async function setup() {
     audit,
     config,
   );
-  const service = new OidcLoginService(config, users, localAuth, audit);
+  const service = new OidcLoginService(
+    config,
+    users,
+    localAuth,
+    audit,
+    new OidcStateRepository(db),
+  );
   service.fetchImpl = fetchStub;
 
-  return { db, users, service, tokenRequests, jwksServer };
+  return {
+    db,
+    users,
+    service,
+    tokenRequests,
+    jwksServer,
+    signIdToken,
+  };
 }
 
+const CALLBACK = {
+  code: 'auth-code',
+  codeVerifier: 'pkce-verifier',
+  redirectUri: 'http://localhost:5173/auth/callback',
+};
+
 test('exchanges an authorization code and provisions the user', async () => {
-  const { db, users, service, tokenRequests, jwksServer } = await setup();
+  const { db, users, service, tokenRequests, jwksServer, signIdToken } =
+    await setup();
   try {
+    const first = service.start();
+    await signIdToken({ nonce: first.nonce });
     const session = await service.exchange(
-      {
-        code: 'auth-code',
-        codeVerifier: 'pkce-verifier',
-        redirectUri: 'http://localhost:5173/auth/callback',
-      },
+      { ...CALLBACK, state: first.state },
       {},
     );
     assert.ok(session.accessToken);
@@ -124,15 +151,49 @@ test('exchanges an authorization code and provisions the user', async () => {
     assert.equal(sent.get('code_verifier'), 'pkce-verifier');
     assert.equal(sent.get('client_id'), CLIENT_ID);
 
+    const second = service.start();
+    await signIdToken({ nonce: second.nonce });
     await service.exchange(
-      {
-        code: 'auth-code-2',
-        codeVerifier: 'pkce-verifier',
-        redirectUri: 'http://localhost:5173/auth/callback',
-      },
+      { ...CALLBACK, code: 'auth-code-2', state: second.state },
       {},
     );
     assert.equal(users.findAll().length, 1);
+  } finally {
+    jwksServer.close();
+    db.onModuleDestroy();
+  }
+});
+
+test('state is single-use and unknown states are rejected', async () => {
+  const { db, service, jwksServer, signIdToken } = await setup();
+  try {
+    await assert.rejects(
+      () => service.exchange({ ...CALLBACK, state: 'x'.repeat(32) }, {}),
+      /Invalid or expired OIDC state/,
+    );
+
+    const started = service.start();
+    await signIdToken({ nonce: started.nonce });
+    await service.exchange({ ...CALLBACK, state: started.state }, {});
+    await assert.rejects(
+      () => service.exchange({ ...CALLBACK, state: started.state }, {}),
+      /Invalid or expired OIDC state/,
+    );
+  } finally {
+    jwksServer.close();
+    db.onModuleDestroy();
+  }
+});
+
+test('an id_token with the wrong nonce is rejected', async () => {
+  const { db, service, jwksServer, signIdToken } = await setup();
+  try {
+    const started = service.start();
+    await signIdToken({ nonce: 'not-the-issued-nonce' });
+    await assert.rejects(
+      () => service.exchange({ ...CALLBACK, state: started.state }, {}),
+      /nonce/,
+    );
   } finally {
     jwksServer.close();
     db.onModuleDestroy();
@@ -168,7 +229,13 @@ test('is disabled when the client id is missing', async () => {
     audit,
     config,
   );
-  const service = new OidcLoginService(config, users, localAuth, audit);
+  const service = new OidcLoginService(
+    config,
+    users,
+    localAuth,
+    audit,
+    new OidcStateRepository(db),
+  );
   const ui = await service.uiConfig();
   assert.equal(ui.enabled, false);
   db.onModuleDestroy();

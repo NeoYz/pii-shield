@@ -1,4 +1,4 @@
-import { Recognizer, RecognizerResult } from '../engine/types';
+import { Recognizer, RecognizerResult } from '@pii-shield/core';
 import { PERSIAN_LANGUAGE_PACK } from './privacy-redact-fa-pack';
 
 interface PrivacyRedactHit {

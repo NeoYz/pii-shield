@@ -139,8 +139,10 @@ export class CustomRecognizersRepository {
   delete(id: string): boolean {
     return (
       this.database.db
-        .prepare('DELETE FROM custom_recognizers WHERE id = ?')
-        .run(id).changes > 0
+        .prepare(
+          'DELETE FROM custom_recognizers WHERE id = ? AND project_id = ?',
+        )
+        .run(id, this.tenant.projectId).changes > 0
     );
   }
 }

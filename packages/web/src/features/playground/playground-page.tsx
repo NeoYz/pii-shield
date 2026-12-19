@@ -375,6 +375,20 @@ export default function PlaygroundPage() {
                             ? `${entity.text.slice(0, 24)}…`
                             : entity.text}
                         </small>
+                        <span className="mt-0.5 flex items-center gap-1.5">
+                          <span className="h-1 w-14 overflow-hidden rounded-full bg-gray-5">
+                            <span
+                              className="block h-full rounded-full"
+                              style={{
+                                width: `${Math.round(entity.score * 100)}%`,
+                                background: `hsl(${hue} 70% 55%)`,
+                              }}
+                            />
+                          </span>
+                          <span className="font-mono text-[10px] font-normal text-muted-foreground">
+                            {Math.round(entity.score * 100)}%
+                          </span>
+                        </span>
                       </span>
                     );
                   })}

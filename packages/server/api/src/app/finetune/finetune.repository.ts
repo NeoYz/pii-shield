@@ -121,10 +121,10 @@ export class FinetuneRepository {
     return rows.map(toJob);
   }
 
-  findById(id: string): FinetuneJob | null {
+  findById(id: string, projectId = this.tenant.projectId): FinetuneJob | null {
     const row = this.database.db
       .prepare(`${SELECT_JOBS} WHERE id = ? AND project_id = ?`)
-      .get(id, this.tenant.projectId) as FinetuneJobRow | undefined;
+      .get(id, projectId) as FinetuneJobRow | undefined;
     return row ? toJob(row) : null;
   }
 
@@ -153,30 +153,47 @@ export class FinetuneRepository {
     return row !== undefined;
   }
 
-  markRunning(id: string): void {
+  markRunning(id: string, projectId = this.tenant.projectId): void {
     const timestamp = new Date().toISOString();
     this.database.db
       .prepare(
-        `UPDATE finetune_jobs SET status = 'running', started_at = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE finetune_jobs SET status = 'running', started_at = ?, updated_at = ?
+         WHERE id = ? AND project_id = ?`,
       )
-      .run(timestamp, timestamp, id);
+      .run(timestamp, timestamp, id, projectId);
   }
 
-  appendLog(id: string, chunk: string): void {
-    const job = this.findById(id);
+  appendLog(
+    id: string,
+    chunk: string,
+    projectId = this.tenant.projectId,
+  ): void {
+    const job = this.findById(id, projectId);
     if (!job) return;
     const logs = (job.logs + chunk).slice(-MAX_LOG_CHARS);
     this.database.db
-      .prepare('UPDATE finetune_jobs SET logs = ?, updated_at = ? WHERE id = ?')
-      .run(logs, new Date().toISOString(), id);
+      .prepare(
+        'UPDATE finetune_jobs SET logs = ?, updated_at = ? WHERE id = ? AND project_id = ?',
+      )
+      .run(logs, new Date().toISOString(), id, projectId);
   }
 
-  setProgress(id: string, progress: number): void {
+  setProgress(
+    id: string,
+    progress: number,
+    projectId = this.tenant.projectId,
+  ): void {
     this.database.db
       .prepare(
-        'UPDATE finetune_jobs SET progress = ?, updated_at = ? WHERE id = ?',
+        `UPDATE finetune_jobs SET progress = ?, updated_at = ?
+         WHERE id = ? AND project_id = ?`,
       )
-      .run(Math.max(0, Math.min(100, progress)), new Date().toISOString(), id);
+      .run(
+        Math.max(0, Math.min(100, progress)),
+        new Date().toISOString(),
+        id,
+        projectId,
+      );
   }
 
   finish(
@@ -187,6 +204,7 @@ export class FinetuneRepository {
       error?: string | null;
       progress?: number;
     } = {},
+    projectId = this.tenant.projectId,
   ): void {
     const timestamp = new Date().toISOString();
     this.database.db
@@ -194,7 +212,7 @@ export class FinetuneRepository {
         `UPDATE finetune_jobs
          SET status = ?, artifact_path = COALESCE(?, artifact_path), error = ?,
              progress = COALESCE(?, progress), finished_at = ?, updated_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND project_id = ?`,
       )
       .run(
         status,
@@ -204,6 +222,7 @@ export class FinetuneRepository {
         timestamp,
         timestamp,
         id,
+        projectId,
       );
   }
 
@@ -221,8 +240,9 @@ export class FinetuneRepository {
 
   delete(id: string): boolean {
     return (
-      this.database.db.prepare('DELETE FROM finetune_jobs WHERE id = ?').run(id)
-        .changes > 0
+      this.database.db
+        .prepare('DELETE FROM finetune_jobs WHERE id = ? AND project_id = ?')
+        .run(id, this.tenant.projectId).changes > 0
     );
   }
 }

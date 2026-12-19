@@ -19,6 +19,8 @@ import { MailModule } from './app/mail/mail.module';
 import { InvitationsModule } from './app/invitations/invitations.module';
 import { RetentionModule } from './app/retention/retention.module';
 import { ProxyModule } from './app/proxy/proxy.module';
+import { GatewayModule } from './app/gateway/gateway.module';
+import { PolicyModule } from './app/policy/policy.module';
 import { UsersModule } from './app/users/users.module';
 import { BillingModule } from './app/billing/billing.module';
 import { ProjectsModule } from './app/projects/projects.module';
@@ -43,6 +45,8 @@ import { ProjectsModule } from './app/projects/projects.module';
     InvitationsModule,
     RetentionModule,
     ProxyModule,
+    GatewayModule,
+    PolicyModule,
     UsersModule,
     BillingModule,
     ProjectsModule,

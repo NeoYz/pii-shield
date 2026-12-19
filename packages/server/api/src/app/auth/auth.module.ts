@@ -1,5 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { ConfigService } from '@nestjs/config';
+import { RedisThrottlerStorage } from '../security/redis-throttler.storage';
 import { UsersModule } from '../users/users.module';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
@@ -10,6 +12,8 @@ import { ApiKeysRepository } from './api-keys.repository';
 import { ApiKeysService } from './api-keys.service';
 import { ApiKeysController } from './api-keys.controller';
 import { OidcLoginService } from './oidc-login.service';
+import { OidcStateRepository } from './oidc-state.repository';
+import { CsrfOriginGuard } from './csrf-origin.guard';
 import { PasswordResetRepository } from './password-reset.repository';
 import { PasswordResetService } from './password-reset.service';
 import { PlatformModule } from '../platform/platform.module';
@@ -18,7 +22,13 @@ import { PlatformModule } from '../platform/platform.module';
 @Module({
   imports: [
     UsersModule,
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService, RedisThrottlerStorage],
+      useFactory: (_config: ConfigService, storage: RedisThrottlerStorage) => ({
+        throttlers: [{ ttl: 60_000, limit: 120 }],
+        storage,
+      }),
+    }),
     PlatformModule,
   ],
   controllers: [AuthController, ApiKeysController],
@@ -30,6 +40,9 @@ import { PlatformModule } from '../platform/platform.module';
     ApiKeysRepository,
     ApiKeysService,
     OidcLoginService,
+    OidcStateRepository,
+    CsrfOriginGuard,
+    RedisThrottlerStorage,
     PasswordResetRepository,
     PasswordResetService,
   ],

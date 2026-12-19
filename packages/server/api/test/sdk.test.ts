@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PiiEngine } from '../src/app/pii/engine/engine';
+import { PiiEngine } from '@pii-shield/core';
 import { createDefaultRecognizers } from '../src/app/pii/recognizers';
 import {
   AesGcmCodec,
@@ -15,7 +15,7 @@ import {
   PiiMiddleware,
   SqliteSessionStore,
   StreamingDeanonymizer,
-} from '../src/sdk';
+} from '@pii-shield/sdk';
 
 const engine = new PiiEngine(createDefaultRecognizers());
 const tempDir = mkdtempSync(join(tmpdir(), 'pii-shield-'));

@@ -1,5 +1,5 @@
 import { IsArray, IsIn, IsNotEmpty, IsObject, IsString } from 'class-validator';
-import { STRATEGIES, Strategy } from '../pii/engine/types';
+import { STRATEGIES, Strategy } from '@pii-shield/core';
 
 export const STRATEGY_VALUES: Strategy[] = STRATEGIES;
 

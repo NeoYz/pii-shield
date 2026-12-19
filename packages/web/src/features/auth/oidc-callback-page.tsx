@@ -28,11 +28,17 @@ export default function OidcCallbackPage() {
       return;
     }
 
-    let storedOidc: { verifier: string; state: string; redirectUri: string };
+    let storedOidc: {
+      verifier: string;
+      state: string;
+      nonce?: string;
+      redirectUri: string;
+    };
     try {
       storedOidc = JSON.parse(stored) as {
         verifier: string;
         state: string;
+        nonce?: string;
         redirectUri: string;
       };
     } catch {
@@ -51,6 +57,7 @@ export default function OidcCallbackPage() {
         code,
         codeVerifier: storedOidc.verifier,
         redirectUri: storedOidc.redirectUri,
+        state: storedOidc.state,
       },
     })
       .then((session) => {

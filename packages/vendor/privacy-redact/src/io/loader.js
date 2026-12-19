@@ -7,12 +7,17 @@
 import * as pdfjs from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { readImageMetadata, readPdfMetadata } from './metadata.js';
+import {
+  assertFileSize,
+  fitScale,
+  MAX_PDF_PAGES,
+  MAX_SIDE,
+} from './limits.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export const PDF_SCALE = 2; // 144 dpi – crisp text, reasonable memory
-export const MAX_PDF_PAGES = 60;
-const MAX_SIDE = 9000;
+export { MAX_PDF_PAGES };
 
 const IMAGE_TYPES = /^image\/(png|jpe?g|webp|gif|bmp|avif)$/i;
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
@@ -54,6 +59,7 @@ async function imageToCanvas(file) {
  * @returns {Promise<{kind:'image'|'pdf', name:string, pages:HTMLCanvasElement[], meta:{fields:any[],rawCount:number}, truncated:boolean}>}
  */
 export async function loadFile(file, onStatus) {
+  assertFileSize(file.size);
   const kind = classify(file);
   if (kind === 'heic')
     throw new Error(
@@ -97,7 +103,12 @@ export async function loadFile(file, onStatus) {
     for (let i = 1; i <= count; i++) {
       onStatus?.(`Rendering page ${i} of ${count}…`);
       const page = await pdf.getPage(i);
-      const viewport = page.getViewport({ scale: PDF_SCALE });
+      const base = page.getViewport({ scale: 1 });
+      const scale = fitScale(
+        { width: base.width, height: base.height },
+        PDF_SCALE,
+      );
+      const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);

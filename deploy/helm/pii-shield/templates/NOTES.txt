@@ -1,0 +1,30 @@
+PII Shield {{ .Chart.AppVersion }} has been installed.
+
+{{- if .Values.ingress.enabled }}
+Console: https://{{ .Values.ingress.webHost }}
+API:     https://{{ .Values.ingress.apiHost }}
+{{- else }}
+Console: kubectl port-forward svc/{{ include "pii-shield.fullname" . }}-web 5173:{{ .Values.web.service.port }}
+API:     kubectl port-forward svc/{{ include "pii-shield.fullname" . }}-api 8000:{{ .Values.api.service.port }}
+{{- end }}
+
+The API reads its secrets from '{{ .Values.api.existingSecret }}'. Required keys:
+{{- range .Values.api.secretKeys }}
+  - {{ . }}
+{{- end }}
+{{- if .Values.postgres.enabled }}
+  - {{ .Values.postgres.auth.passwordKey }} (bundled PostgreSQL)
+{{- end }}
+
+Create the first administrator with the one-time bootstrap token:
+
+  curl -X POST https://<api>/auth/sign-up \
+    -H 'Content-Type: application/json' \
+    -H "X-Bootstrap-Token: $BOOTSTRAP_ADMIN_TOKEN" \
+    -d '{"email":"admin@example.com","name":"Admin","password":"..."}'
+
+Then remove BOOTSTRAP_ADMIN_TOKEN from the secret and restart the API.
+
+IMPORTANT: the metadata database is still SQLite, so keep api.replicas=1 and
+autoscaling disabled until it moves to PostgreSQL. Conversation state already
+uses the bundled PostgreSQL.

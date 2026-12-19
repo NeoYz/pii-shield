@@ -1,11 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TenantService } from '../src/app/projects/tenant.service';
-import {
-  decryptValue,
-  encryptValue,
-  initPqc,
-} from '../src/app/pii/engine/operators';
+import { decryptValue, encryptValue, initPqc } from '@pii-shield/core';
 
 const tenant = new TenantService();
 

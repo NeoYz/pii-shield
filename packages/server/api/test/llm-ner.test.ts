@@ -5,7 +5,7 @@ import {
   LlmNerSettings,
   parseLlmEntities,
 } from '../src/app/pii/recognizers/llm-ner';
-import { DetectionError } from '../src/sdk/errors';
+import { DetectionError } from '@pii-shield/sdk';
 
 const text =
   'Rahul Sharma from Mumbai works at Contoso Bank, 12 MG Road, Pune 411001.';

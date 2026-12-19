@@ -13,6 +13,10 @@ export interface Principal {
   isPlatformAdmin: boolean;
   /** Access-token expiry, Unix seconds. */
   expiresAt?: number | null;
+  /** Application an API key is bound to (null = unbound). */
+  appId?: string | null;
+  /** API-key scopes; undefined for user tokens. */
+  scopes?: string[];
 }
 
 export interface AuthenticatedRequest {

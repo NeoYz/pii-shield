@@ -2,8 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -13,28 +16,82 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.3.14
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Install
-        run: bun install
-        working-directory: nestjs
+      - name: Install (frozen lockfile)
+        run: bun install --frozen-lockfile
 
-      - name: Lint (types)
-        run: bun run lint
-        working-directory: nestjs
+      - name: Format check
+        run: bun run format:check
 
-      - name: Lint (eslint)
+      - name: ESLint
         run: bun run lint:eslint
-        working-directory: nestjs
 
-      - name: Test
+      - name: Type check
+        run: bun run lint
+
+      - name: Unit and integration tests (AES backend)
         run: bun run test
-        working-directory: nestjs
+
+      - name: PQC backend tests
+        run: bun run test:pqc
 
       - name: Build
         run: bun run build
-        working-directory: nestjs
+
+  security:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Dependency audit (fails on high/critical; moderates are tracked)
+        run: bun audit --audit-level=high
+
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: CodeQL init
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: CodeQL analyze
+        uses: github/codeql-action/analyze@v3
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build API image
+        run: docker build -f packages/server/api/Dockerfile -t pii-shield-api:${{ github.sha }} .
+
+      - name: Container vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: pii-shield-api:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+
+      - name: SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          image: pii-shield-api:${{ github.sha }}
+          artifact-name: pii-shield-api.spdx.json

@@ -32,12 +32,26 @@ export class ApiKeysController {
     @Body() dto: CreateApiKeyDto,
     @CurrentPrincipal() principal: Principal,
   ) {
-    const { key, record } = this.apiKeys.create(dto);
+    const { key, record } = this.apiKeys.create({
+      name: dto.name,
+      role: dto.role,
+      appId: dto.appId ?? null,
+      expiresAt:
+        dto.expiresInDays !== undefined
+          ? Math.floor(Date.now() / 1000) + dto.expiresInDays * 86_400
+          : null,
+      scopes: dto.scopes,
+    });
     this.audit.record(
       'API_KEY_CREATED',
       record.id,
       record.name,
-      { role: record.role },
+      {
+        role: record.role,
+        appId: record.appId,
+        expiresAt: record.expiresAt,
+        scopes: record.scopes,
+      },
       principal.name,
     );
     return { ...record, key };

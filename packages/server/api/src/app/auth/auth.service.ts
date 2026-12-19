@@ -77,6 +77,8 @@ export class AuthService {
       isAdmin: true,
       isPlatformAdmin: true,
       expiresAt: null,
+      appId: null,
+      scopes: ['*'],
     };
   }
 
@@ -154,7 +156,9 @@ export class AuthService {
         isUser: true,
         isAdmin: roles.includes('admin'),
         isPlatformAdmin: roles.includes('platform-admin'),
-        expiresAt: null,
+        expiresAt: stored.expiresAt,
+        appId: stored.appId,
+        scopes: stored.scopes,
       };
     }
 
@@ -173,6 +177,8 @@ export class AuthService {
         isAdmin: true,
         isPlatformAdmin: true,
         expiresAt: null,
+        appId: null,
+        scopes: ['*'],
       };
     }
     if (adminKey && secureEqual(token, adminKey)) {
@@ -185,6 +191,8 @@ export class AuthService {
         isAdmin: true,
         isPlatformAdmin: false,
         expiresAt: null,
+        appId: null,
+        scopes: ['*'],
       };
     }
     if (userKey && secureEqual(token, userKey)) {
@@ -197,6 +205,8 @@ export class AuthService {
         isAdmin: false,
         isPlatformAdmin: false,
         expiresAt: null,
+        appId: null,
+        scopes: ['*'],
       };
     }
     return null;

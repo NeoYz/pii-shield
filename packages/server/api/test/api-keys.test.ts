@@ -5,6 +5,7 @@ import { DatabaseService } from '../src/app/database/database.service';
 import { ApiKeysRepository } from '../src/app/auth/api-keys.repository';
 import { ApiKeysService } from '../src/app/auth/api-keys.service';
 import { AuthService } from '../src/app/auth/auth.service';
+import { authorizedAppId } from '../src/app/auth/app-binding';
 
 function setup() {
   const db = new DatabaseService(
@@ -56,6 +57,77 @@ test('created keys are returned once and can be revoked', () => {
   assert.equal(service.authenticate(key)?.role, 'admin');
   assert.equal(service.revoke(record.id), true);
   assert.equal(service.authenticate(key), null);
+  db.onModuleDestroy();
+});
+
+test('expired keys stop authenticating', () => {
+  const { db, service } = setup();
+  const { key } = service.create({
+    name: 'short-lived',
+    role: 'admin',
+    expiresAt: Math.floor(Date.now() / 1000) - 1,
+  });
+  assert.equal(service.authenticate(key), null);
+
+  const future = service.create({
+    name: 'future',
+    role: 'admin',
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  });
+  assert.equal(service.authenticate(future.key)?.role, 'admin');
+  db.onModuleDestroy();
+});
+
+test('application-bound keys carry their binding into the principal', async () => {
+  const { db, service } = setup();
+  const { key } = service.create({
+    name: 'bound',
+    role: 'user',
+    appId: 'app-1',
+  });
+  assert.equal(service.authenticate(key)?.appId, 'app-1');
+
+  const auth = new AuthService(
+    new ConfigService({ AUTH_ENABLED: 'true' }),
+    service,
+  );
+  const principal = await auth.authenticate({
+    headers: { 'x-api-key': key },
+  });
+  assert.equal(principal?.appId, 'app-1');
+  db.onModuleDestroy();
+});
+
+test('application binding is enforced for PII endpoints', () => {
+  const bound = { appId: 'app-1' } as never;
+  assert.equal(authorizedAppId(bound, undefined), 'app-1');
+  assert.equal(authorizedAppId(bound, 'app-1'), 'app-1');
+  assert.throws(
+    () => authorizedAppId(bound, 'app-2'),
+    /bound to a different application/,
+  );
+  const unbound = { appId: null } as never;
+  assert.equal(authorizedAppId(unbound, 'app-2'), 'app-2');
+});
+
+test('scoped keys carry their scopes into the principal', async () => {
+  const { db, service } = setup();
+  const { key, record } = service.create({
+    name: 'scoped',
+    role: 'user',
+    scopes: ['pii:process'],
+  });
+  assert.deepEqual(record.scopes, ['pii:process']);
+  assert.deepEqual(service.authenticate(key)?.scopes, ['pii:process']);
+
+  const auth = new AuthService(
+    new ConfigService({ AUTH_ENABLED: 'true' }),
+    service,
+  );
+  const principal = await auth.authenticate({
+    headers: { 'x-api-key': key },
+  });
+  assert.deepEqual(principal?.scopes, ['pii:process']);
   db.onModuleDestroy();
 });
 

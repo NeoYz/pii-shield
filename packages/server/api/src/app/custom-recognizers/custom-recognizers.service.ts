@@ -14,6 +14,9 @@ import {
   CustomRecognizersRepository,
 } from './custom-recognizers.repository';
 import { RecognizerRegistryService } from '../recognizers/recognizer-registry.service';
+import { assertSafeRegex } from '../pii/recognizers/regex-safety';
+
+export const MAX_PATTERNS_PER_RECOGNIZER = 50;
 
 /**
  * CRUD for regex recognizers defined from the admin panel.
@@ -98,7 +101,19 @@ export class CustomRecognizersService {
     if (!patterns?.length) {
       throw new BadRequestException('At least one pattern is required.');
     }
+    if (patterns.length > MAX_PATTERNS_PER_RECOGNIZER) {
+      throw new BadRequestException(
+        `At most ${MAX_PATTERNS_PER_RECOGNIZER} patterns are allowed per recognizer.`,
+      );
+    }
     for (const pattern of patterns) {
+      try {
+        assertSafeRegex(pattern.regex);
+      } catch (cause) {
+        throw new BadRequestException(
+          `Unsafe regular expression '${pattern.regex}': ${(cause as Error).message}`,
+        );
+      }
       try {
         new RegExp(pattern.regex);
       } catch (cause) {

@@ -15,10 +15,19 @@ import { Principal } from './principal';
 import { AuthTokensService, hashToken } from './auth-tokens.service';
 import { RefreshTokensRepository } from './refresh-tokens.repository';
 import { ChangePasswordDto, SignInDto, SignUpDto } from './auth.dto';
+import { timingSafeEqual } from 'node:crypto';
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 
 export interface RequestMeta {
   userAgent?: string;
   ip?: string;
+  /** One-time token required to create the very first account. */
+  bootstrapToken?: string;
 }
 
 export interface AuthSession {
@@ -71,6 +80,7 @@ export class LocalAuthService {
       throw new ConflictException('Email is already registered.');
     }
     const isFirstUser = this.users.count() === 0;
+    if (isFirstUser) this.assertBootstrapAllowed(meta.bootstrapToken);
     const passwordHash = await argon2.hash(dto.password, {
       type: argon2.argon2id,
     });
@@ -89,6 +99,34 @@ export class LocalAuthService {
       user.email,
     );
     return this.issueSession(user, meta);
+  }
+
+  /**
+   * The first account becomes the platform admin. In production that is only
+   * allowed with the operator-provided one-time token, so an exposed fresh
+   * deployment cannot be claimed by whoever signs up first.
+   */
+  private assertBootstrapAllowed(provided?: string): void {
+    const expected = this.config.get<string>('BOOTSTRAP_ADMIN_TOKEN') ?? '';
+    const production =
+      (
+        this.config.get<string>('PII_SHIELD_ENV') ??
+        this.config.get<string>('NODE_ENV') ??
+        'development'
+      ).toLowerCase() === 'production';
+    if (expected) {
+      if (!provided || !constantTimeEqual(provided, expected)) {
+        throw new ForbiddenException(
+          'A valid X-Bootstrap-Token header is required to create the first account.',
+        );
+      }
+      return;
+    }
+    if (production) {
+      throw new ForbiddenException(
+        'First-account bootstrap is disabled: no BOOTSTRAP_ADMIN_TOKEN is configured.',
+      );
+    }
   }
 
   async signIn(dto: SignInDto, meta: RequestMeta): Promise<AuthSession> {
@@ -110,11 +148,22 @@ export class LocalAuthService {
 
   async refresh(refreshToken: string, meta: RequestMeta): Promise<AuthSession> {
     const record = this.refreshTokens.findByHash(hashToken(refreshToken));
-    if (
-      !record ||
-      record.revokedAt ||
-      record.expiresAt < Math.floor(Date.now() / 1000)
-    ) {
+    if (!record) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+    if (record.revokedAt) {
+      // A rotated token was replayed: treat it as theft and revoke the family.
+      this.refreshTokens.revokeAllForUser(record.userId);
+      this.audit.record(
+        'AUTH_REFRESH_REUSE_DETECTED',
+        record.userId,
+        record.userId,
+        '',
+        'system',
+      );
+      throw new UnauthorizedException('Refresh token has been revoked');
+    }
+    if (record.expiresAt < Math.floor(Date.now() / 1000)) {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
     const user = this.users.findById(record.userId);

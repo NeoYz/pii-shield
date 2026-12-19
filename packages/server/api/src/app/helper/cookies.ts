@@ -29,7 +29,12 @@ export function parseCookies(header?: string): Record<string, string> {
     if (index < 0) continue;
     const name = pair.slice(0, index).trim();
     const value = pair.slice(index + 1).trim();
-    if (name) cookies[name] = decodeURIComponent(value);
+    if (!name) continue;
+    try {
+      cookies[name] = decodeURIComponent(value);
+    } catch {
+      cookies[name] = value;
+    }
   }
   return cookies;
 }

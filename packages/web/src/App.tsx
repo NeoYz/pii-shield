@@ -22,6 +22,8 @@ import PrivacyPage from './features/legal/privacy-page';
 import UsersPage from './features/users/users-page';
 import BillingPage from './features/billing/billing-page';
 import ProjectsPage from './features/projects/projects-page';
+import PolicyPage from './features/policies/policy-page';
+import DetectorHealthPage from './features/detectors/detector-health-page';
 
 function NotFound() {
   return (
@@ -62,6 +64,8 @@ export default function App() {
             <Route path="apps/:appId" element={<AppDetailPage />} />
             <Route path="playground" element={<PlaygroundPage />} />
             <Route path="recognizers" element={<CustomRecognizersPage />} />
+            <Route path="policies" element={<PolicyPage />} />
+            <Route path="detector-health" element={<DetectorHealthPage />} />
             <Route path="finetune" element={<FinetunePage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="billing" element={<BillingPage />} />

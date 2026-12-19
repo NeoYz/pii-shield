@@ -1,19 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { DEFAULT_PROJECT_ID } from './projects.models';
+import { TenantContext } from '@pii-shield/core';
 
+/**
+ * Request-scoped tenant context for the API.
+ *
+ * The AsyncLocalStorage primitive lives in `@pii-shield/core` so the engine,
+ * SDK and workers can share it without depending on NestJS.
+ */
 @Injectable()
-export class TenantService {
-  /** Shared across instances so any consumer sees the request's tenant. */
-  private static readonly storage = new AsyncLocalStorage<{
-    projectId: string;
-  }>();
-
-  run<T>(projectId: string, callback: () => T): T {
-    return TenantService.storage.run({ projectId }, callback);
-  }
-
-  get projectId(): string {
-    return TenantService.storage.getStore()?.projectId ?? DEFAULT_PROJECT_ID;
-  }
-}
+export class TenantService extends TenantContext {}

@@ -6,3 +6,5 @@ bun.lock
 coverage
 .env
 packages/vendor
+# Helm templates are Go-template YAML, not parseable as plain YAML.
+deploy/helm/**/templates
