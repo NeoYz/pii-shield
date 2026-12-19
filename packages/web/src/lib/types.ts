@@ -10,6 +10,32 @@ export const STRATEGIES: Strategy[] = [
   'redact',
 ];
 
+export type AppEnvironment = 'development' | 'staging' | 'production';
+export type AppStatus = 'draft' | 'active' | 'disabled' | 'archived';
+export type AppType =
+  | 'general'
+  | 'customer-support'
+  | 'hr'
+  | 'healthcare'
+  | 'financial'
+  | 'legal'
+  | 'developer'
+  | 'custom';
+
+export interface AppSettings {
+  languages: string[];
+  allowedModels: string[];
+  defaultModel?: string;
+  streamingEnabled: boolean;
+  structuredOutputs: boolean;
+  toolCalling: boolean;
+  restoreEnabled: boolean;
+  requestTimeoutMs?: number;
+  maxOutputTokens?: number;
+  retentionSeconds?: number;
+  loggingEnabled: boolean;
+}
+
 export interface AppRecord {
   appId: string;
   appName: string;
@@ -19,6 +45,106 @@ export interface AppRecord {
   entityKeywordAllowList: Record<string, string[]>;
   nerBackends: string[];
   createdAt: string;
+  slug: string;
+  description: string;
+  appType: AppType;
+  environment: AppEnvironment;
+  status: AppStatus;
+  tags: string[];
+  createdBy: string;
+  updatedBy: string;
+  updatedAt: string;
+  configVersion: number;
+  settings: AppSettings;
+}
+
+export interface AppListResponse {
+  items: AppRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface ApplicationTemplate {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  appType: AppType;
+  strategies: Record<string, Strategy>;
+  suggestedPolicyActions: Record<string, string>;
+  enforcementMode: 'standard' | 'strict';
+  retentionSeconds: number;
+  detectorRequirements: {
+    nerBackends: string[];
+    minimumDetectionCoverage?: number;
+  };
+  restorationRestrictions: { restoreEnabled: boolean };
+}
+
+export interface AppConfigVersion {
+  id: string;
+  appId: string;
+  version: number;
+  status: string;
+  document: Record<string, unknown>;
+  comment: string;
+  createdBy: string;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+export interface AppMetrics {
+  available: boolean;
+  source: string;
+  since: string;
+  usageEvents: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  byEndpoint: Array<{ endpoint: string; events: number; tokens: number }>;
+  auditEvents: number;
+  byAuditAction: Array<{ action: string; count: number }>;
+  unavailable: string[];
+}
+
+export interface EffectivePolicyResponse {
+  appId: string;
+  effective: Record<string, unknown>;
+  layers: Array<{
+    scope: string;
+    scopeId: string;
+    version: number | null;
+    document: Record<string, unknown>;
+  }>;
+  lockedFields: string[];
+  conflicts: Array<{ field: string; scopes: string[] }>;
+}
+
+export interface EffectiveAppConfig {
+  appId: string;
+  appName: string;
+  slug: string;
+  environment: AppEnvironment;
+  status: AppStatus;
+  configurationVersion: number;
+  configuration: Record<string, unknown>;
+  detectors: Array<{
+    id: string;
+    configured: boolean;
+    available: boolean;
+    verified: boolean;
+    state: string;
+  }>;
+  detectorReadiness: 'ready' | 'degraded' | 'unverified' | 'unavailable';
+  policy: Record<string, unknown>;
+  models: {
+    allowedModels: string[];
+    defaultModel: string | null;
+    catalog: string;
+    note: string;
+  };
+  settings: AppSettings;
 }
 
 export interface NerBackendStatus {

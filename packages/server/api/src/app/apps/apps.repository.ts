@@ -2,7 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { TenantService } from '../projects/tenant.service';
-import { AppResponse } from './apps.dto';
+import {
+  AppEnvironment,
+  AppResponse,
+  AppSettings,
+  AppStatus,
+  AppType,
+  DEFAULT_APP_SETTINGS,
+  ListApplicationsQueryDto,
+} from './apps.dto';
 import { DEFAULT_STRATEGIES } from '@pii-shield/core';
 import { Strategy } from '@pii-shield/core';
 
@@ -15,7 +23,60 @@ interface AppRow {
   entityKeywordAllowList: string;
   nerBackends: string;
   createdAt: string;
+  slug: string | null;
+  description: string;
+  appType: string;
+  environment: string;
+  status: string;
+  tags: string;
+  createdBy: string;
+  updatedBy: string;
+  updatedAt: string | null;
+  configVersion: number;
+  settings: string;
 }
+
+export interface AppConfigVersionRecord {
+  id: string;
+  appId: string;
+  version: number;
+  status: string;
+  document: AppConfigDocument;
+  comment: string;
+  createdBy: string;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+export interface AppConfigDocument {
+  strategies: Record<string, Strategy>;
+  allowList: string[];
+  entityTypeAllowList: string[];
+  entityKeywordAllowList: Record<string, string[]>;
+  nerBackends: string[];
+  settings: AppSettings;
+}
+
+export interface CreateAppInput {
+  appName: string;
+  slug: string;
+  description?: string;
+  appType?: AppType;
+  environment?: AppEnvironment;
+  status?: AppStatus;
+  tags?: string[];
+  createdBy?: string;
+  config?: Partial<AppConfigDocument>;
+}
+
+const APP_COLUMNS = `
+  app_id AS appId, app_name AS appName, config,
+  allow_list AS allowList, entity_type_allow_list AS entityTypeAllowList,
+  entity_keyword_allow_list AS entityKeywordAllowList,
+  ner_backends AS nerBackends, created_at AS createdAt, slug, description,
+  app_type AS appType, environment, status, tags, created_by AS createdBy,
+  updated_by AS updatedBy, updated_at AS updatedAt,
+  config_version AS configVersion, settings`;
 
 @Injectable()
 export class AppsRepository {
@@ -24,27 +85,28 @@ export class AppsRepository {
     private readonly tenant: TenantService = new TenantService(),
   ) {}
 
-  findAll(): AppResponse[] {
+  findAll(query: ListApplicationsQueryDto = {}): AppResponse[] {
+    const { where, params, order, limit, offset } = this.buildQuery(query);
     const rows = this.database.db
       .prepare(
-        `SELECT app_id AS appId, app_name AS appName, config,
-                allow_list AS allowList, entity_type_allow_list AS entityTypeAllowList,
-                entity_keyword_allow_list AS entityKeywordAllowList,
-                ner_backends AS nerBackends, created_at AS createdAt
-         FROM apps WHERE project_id = ? ORDER BY created_at ASC`,
+        `SELECT ${APP_COLUMNS} FROM apps ${where} ${order} LIMIT @limit OFFSET @offset`,
       )
-      .all(this.tenant.projectId) as AppRow[];
+      .all({ ...params, limit, offset }) as AppRow[];
     return rows.map(toResponse);
+  }
+
+  countAll(query: ListApplicationsQueryDto = {}): number {
+    const { where, params } = this.buildQuery(query);
+    const row = this.database.db
+      .prepare(`SELECT COUNT(*) AS count FROM apps ${where}`)
+      .get(params) as { count: number };
+    return row.count;
   }
 
   findById(appId: string): AppResponse | null {
     const row = this.database.db
       .prepare(
-        `SELECT app_id AS appId, app_name AS appName, config,
-                allow_list AS allowList, entity_type_allow_list AS entityTypeAllowList,
-                entity_keyword_allow_list AS entityKeywordAllowList,
-                ner_backends AS nerBackends, created_at AS createdAt
-         FROM apps WHERE app_id = ? AND project_id = ?`,
+        `SELECT ${APP_COLUMNS} FROM apps WHERE app_id = ? AND project_id = ?`,
       )
       .get(appId, this.tenant.projectId) as AppRow | undefined;
     return row ? toResponse(row) : null;
@@ -57,69 +119,124 @@ export class AppsRepository {
     return row.count;
   }
 
-  create(appName: string, config: Record<string, Strategy>): AppResponse {
-    const app = {
-      appId: randomUUID(),
-      appName,
-      config,
-      allowList: [] as string[],
-      entityTypeAllowList: [] as string[],
-      entityKeywordAllowList: {} as Record<string, string[]>,
-      nerBackends: [] as string[],
-      createdAt: new Date().toISOString(),
-    };
+  create(input: CreateAppInput): AppResponse;
+  /** Legacy call shape kept for existing code and tests. */
+  create(appName: string, config: Record<string, Strategy>): AppResponse;
+  create(
+    input: CreateAppInput | string,
+    legacyConfig?: Record<string, Strategy>,
+  ): AppResponse {
+    const normalized: CreateAppInput =
+      typeof input === 'string'
+        ? {
+            appName: input,
+            slug: `${
+              input
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '') || 'app'
+            }-${randomUUID().slice(0, 8)}`,
+            status: 'active',
+            config: { strategies: legacyConfig ?? {} },
+          }
+        : input;
+    input = normalized;
+    const now = new Date().toISOString();
+    const document = this.documentFrom(input.config);
     this.database.db
       .prepare(
         `INSERT INTO apps (app_id, app_name, config, allow_list, entity_type_allow_list,
-                           entity_keyword_allow_list, ner_backends, created_at, project_id)
+           entity_keyword_allow_list, ner_backends, created_at, project_id, slug,
+           description, app_type, environment, status, tags, created_by, updated_by,
+           updated_at, config_version, settings)
          VALUES (@appId, @appName, @config, @allowList, @entityTypeAllowList,
-                 @entityKeywordAllowList, @nerBackends, @createdAt, @projectId)`,
+           @entityKeywordAllowList, @nerBackends, @createdAt, @projectId, @slug,
+           @description, @appType, @environment, @status, @tags, @createdBy, @updatedBy,
+           @updatedAt, @configVersion, @settings)`,
       )
       .run({
-        appId: app.appId,
-        appName: app.appName,
-        config: JSON.stringify(app.config),
-        allowList: JSON.stringify(app.allowList),
-        entityTypeAllowList: JSON.stringify(app.entityTypeAllowList),
-        entityKeywordAllowList: JSON.stringify(app.entityKeywordAllowList),
-        nerBackends: JSON.stringify(app.nerBackends),
-        createdAt: app.createdAt,
+        appId: randomUUID(),
+        appName: input.appName,
+        config: JSON.stringify(document.strategies),
+        allowList: JSON.stringify(document.allowList),
+        entityTypeAllowList: JSON.stringify(document.entityTypeAllowList),
+        entityKeywordAllowList: JSON.stringify(document.entityKeywordAllowList),
+        nerBackends: JSON.stringify(document.nerBackends),
+        createdAt: now,
         projectId: this.tenant.projectId,
+        slug: input.slug,
+        description: input.description ?? '',
+        appType: input.appType ?? 'general',
+        environment: input.environment ?? 'production',
+        status: input.status ?? 'active',
+        tags: JSON.stringify(input.tags ?? []),
+        createdBy: input.createdBy ?? '',
+        updatedBy: input.createdBy ?? '',
+        updatedAt: now,
+        configVersion: 1,
+        settings: JSON.stringify(document.settings),
       });
-    return app;
+    const created = this.database.db
+      .prepare(
+        'SELECT app_id AS appId FROM apps WHERE slug = ? AND project_id = ?',
+      )
+      .get(input.slug, this.tenant.projectId) as { appId: string };
+    return this.findById(created.appId) as AppResponse;
   }
 
-  updateConfig(
+  updateGeneral(
     appId: string,
-    entityType: string,
-    strategy: Strategy,
+    fields: {
+      appName?: string;
+      description?: string;
+      tags?: string[];
+      environment?: AppEnvironment;
+      appType?: AppType;
+    },
+    actor: string,
   ): AppResponse | null {
     const app = this.findById(appId);
     if (!app) return null;
-    const config = { ...app.config, [entityType]: strategy };
     this.database.db
-      .prepare('UPDATE apps SET config = ? WHERE app_id = ? AND project_id = ?')
-      .run(JSON.stringify(config), appId, this.tenant.projectId);
+      .prepare(
+        `UPDATE apps SET app_name = @appName, description = @description,
+           tags = @tags, environment = @environment, app_type = @appType,
+           updated_by = @actor, updated_at = @updatedAt
+         WHERE app_id = @appId AND project_id = @projectId`,
+      )
+      .run({
+        appId,
+        projectId: this.tenant.projectId,
+        appName: fields.appName ?? app.appName,
+        description: fields.description ?? app.description,
+        tags: JSON.stringify(fields.tags ?? app.tags),
+        environment: fields.environment ?? app.environment,
+        appType: fields.appType ?? app.appType,
+        actor,
+        updatedAt: new Date().toISOString(),
+      });
     return this.findById(appId);
   }
 
-  setAllowList(appId: string, allowList: string[]): AppResponse | null {
-    return this.setJsonColumn(appId, 'allow_list', allowList);
-  }
-
-  setEntityTypeAllowList(appId: string, list: string[]): AppResponse | null {
-    return this.setJsonColumn(appId, 'entity_type_allow_list', list);
-  }
-
-  setEntityKeywordAllowList(
+  setLifecycle(
     appId: string,
-    list: Record<string, string[]>,
+    status: AppStatus,
+    actor: string,
   ): AppResponse | null {
-    return this.setJsonColumn(appId, 'entity_keyword_allow_list', list);
-  }
-
-  setNerBackends(appId: string, backends: string[]): AppResponse | null {
-    return this.setJsonColumn(appId, 'ner_backends', backends);
+    if (!this.findById(appId)) return null;
+    this.database.db
+      .prepare(
+        `UPDATE apps SET status = ?, updated_by = ?, updated_at = ?
+         WHERE app_id = ? AND project_id = ?`,
+      )
+      .run(
+        status,
+        actor,
+        new Date().toISOString(),
+        appId,
+        this.tenant.projectId,
+      );
+    return this.findById(appId);
   }
 
   delete(appId: string): boolean {
@@ -129,26 +246,361 @@ export class AppsRepository {
     return result.changes > 0;
   }
 
-  private setJsonColumn(
+  /** Read-modify-write of one configuration field set (legacy endpoints). */
+  updateConfigFields(
     appId: string,
-    column:
-      | 'allow_list'
-      | 'entity_type_allow_list'
-      | 'entity_keyword_allow_list'
-      | 'ner_backends',
-    value: unknown,
+    fields: Partial<AppConfigDocument>,
+    actor: string,
   ): AppResponse | null {
-    if (!this.findById(appId)) return null;
+    const app = this.findById(appId);
+    if (!app) return null;
+    const document: AppConfigDocument = {
+      strategies: fields.strategies ?? app.config,
+      allowList: fields.allowList ?? app.allowList,
+      entityTypeAllowList:
+        fields.entityTypeAllowList ?? app.entityTypeAllowList,
+      entityKeywordAllowList:
+        fields.entityKeywordAllowList ?? app.entityKeywordAllowList,
+      nerBackends: fields.nerBackends ?? app.nerBackends,
+      settings: fields.settings ?? app.settings,
+    };
     this.database.db
       .prepare(
-        `UPDATE apps SET ${column} = ? WHERE app_id = ? AND project_id = ?`,
+        `UPDATE apps SET config = @config, allow_list = @allowList,
+           entity_type_allow_list = @entityTypeAllowList,
+           entity_keyword_allow_list = @entityKeywordAllowList,
+           ner_backends = @nerBackends, settings = @settings,
+           config_version = config_version + 1,
+           updated_by = @actor, updated_at = @updatedAt
+         WHERE app_id = @appId AND project_id = @projectId`,
       )
-      .run(JSON.stringify(value), appId, this.tenant.projectId);
+      .run({
+        appId,
+        projectId: this.tenant.projectId,
+        config: JSON.stringify(document.strategies),
+        allowList: JSON.stringify(document.allowList),
+        entityTypeAllowList: JSON.stringify(document.entityTypeAllowList),
+        entityKeywordAllowList: JSON.stringify(document.entityKeywordAllowList),
+        nerBackends: JSON.stringify(document.nerBackends),
+        settings: JSON.stringify(document.settings),
+        actor,
+        updatedAt: new Date().toISOString(),
+      });
     return this.findById(appId);
+  }
+
+  updateConfig(
+    appId: string,
+    entityType: string,
+    strategy: Strategy,
+    actor = '',
+  ): AppResponse | null {
+    const app = this.findById(appId);
+    if (!app) return null;
+    return this.updateConfigFields(
+      appId,
+      { strategies: { ...app.config, [entityType]: strategy } },
+      actor,
+    );
+  }
+
+  setAllowList(appId: string, allowList: string[]): AppResponse | null {
+    return this.updateConfigFields(appId, { allowList }, '');
+  }
+
+  setEntityTypeAllowList(appId: string, list: string[]): AppResponse | null {
+    return this.updateConfigFields(appId, { entityTypeAllowList: list }, '');
+  }
+
+  setEntityKeywordAllowList(
+    appId: string,
+    list: Record<string, string[]>,
+  ): AppResponse | null {
+    return this.updateConfigFields(appId, { entityKeywordAllowList: list }, '');
+  }
+
+  setNerBackends(appId: string, backends: string[]): AppResponse | null {
+    return this.updateConfigFields(appId, { nerBackends: backends }, '');
+  }
+
+  setSettings(
+    appId: string,
+    settings: Partial<AppSettings>,
+    actor: string,
+  ): AppResponse | null {
+    const app = this.findById(appId);
+    if (!app) return null;
+    return this.updateConfigFields(
+      appId,
+      { settings: { ...app.settings, ...settings } },
+      actor,
+    );
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Configuration versions                                             */
+  /* ------------------------------------------------------------------ */
+
+  listVersions(appId: string): AppConfigVersionRecord[] {
+    const rows = this.database.db
+      .prepare(
+        `SELECT id, app_id AS appId, version, status, document, comment,
+                created_by AS createdBy, created_at AS createdAt,
+                published_at AS publishedAt
+         FROM app_config_versions
+         WHERE app_id = ? AND project_id = ?
+         ORDER BY version DESC LIMIT 200`,
+      )
+      .all(appId, this.tenant.projectId) as Array<
+      Omit<AppConfigVersionRecord, 'document'> & { document: string }
+    >;
+    return rows.map((row) => ({
+      ...row,
+      document: parseJson<AppConfigDocument>(
+        row.document,
+        {} as AppConfigDocument,
+      ),
+    }));
+  }
+
+  /**
+   * Atomically publish a configuration snapshot.
+   *
+   * The `expectedVersion` check makes concurrent editors fail instead of
+   * silently overwriting each other. Everything (history row, published
+   * pointer, active app columns) happens in one immediate transaction.
+   */
+  publish(input: {
+    appId: string;
+    expectedVersion: number;
+    document: AppConfigDocument;
+    actor: string;
+    comment?: string;
+  }): { ok: true; app: AppResponse; version: number } | { ok: false } {
+    const projectId = this.tenant.projectId;
+    const run = this.database.db.transaction(() => {
+      const current = this.findById(input.appId);
+      if (!current || current.configVersion !== input.expectedVersion) {
+        return { ok: false as const };
+      }
+      const version = input.expectedVersion + 1;
+      const now = new Date().toISOString();
+      this.database.db
+        .prepare(
+          `UPDATE app_config_versions SET status = 'superseded'
+           WHERE app_id = ? AND status = 'published'`,
+        )
+        .run(input.appId);
+      this.database.db
+        .prepare(
+          `INSERT INTO app_config_versions
+             (id, project_id, app_id, version, status, document, comment,
+              created_by, created_at, published_at)
+           VALUES (?, ?, ?, ?, 'published', ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          randomUUID(),
+          projectId,
+          input.appId,
+          version,
+          JSON.stringify(input.document),
+          input.comment ?? '',
+          input.actor,
+          now,
+          now,
+        );
+      const updated = this.database.db
+        .prepare(
+          `UPDATE apps SET config = @config, allow_list = @allowList,
+             entity_type_allow_list = @entityTypeAllowList,
+             entity_keyword_allow_list = @entityKeywordAllowList,
+             ner_backends = @nerBackends, settings = @settings,
+             config_version = @version, updated_by = @actor, updated_at = @now
+           WHERE app_id = @appId AND project_id = @projectId
+             AND config_version = @expectedVersion`,
+        )
+        .run({
+          appId: input.appId,
+          projectId,
+          config: JSON.stringify(input.document.strategies),
+          allowList: JSON.stringify(input.document.allowList),
+          entityTypeAllowList: JSON.stringify(
+            input.document.entityTypeAllowList,
+          ),
+          entityKeywordAllowList: JSON.stringify(
+            input.document.entityKeywordAllowList,
+          ),
+          nerBackends: JSON.stringify(input.document.nerBackends),
+          settings: JSON.stringify(input.document.settings),
+          version,
+          actor: input.actor,
+          now,
+          expectedVersion: input.expectedVersion,
+        });
+      if (updated.changes !== 1) return { ok: false as const };
+      return {
+        ok: true as const,
+        app: this.findById(input.appId) as AppResponse,
+        version,
+      };
+    });
+    return run.immediate();
+  }
+
+  /** Application-scoped usage aggregates. Missing metrics are explicit. */
+  metrics(
+    appId: string,
+    sinceIso: string,
+  ): {
+    available: boolean;
+    source: string;
+    since: string;
+    usageEvents: number;
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+    byEndpoint: Array<{ endpoint: string; events: number; tokens: number }>;
+    auditEvents: number;
+    byAuditAction: Array<{ action: string; count: number }>;
+    unavailable: string[];
+  } {
+    const projectId = this.tenant.projectId;
+    const usage = this.database.db
+      .prepare(
+        `SELECT COUNT(*) AS events, COALESCE(SUM(input_tokens),0) AS inputTokens,
+                COALESCE(SUM(output_tokens),0) AS outputTokens,
+                COALESCE(SUM(cost_usd),0) AS costUsd
+         FROM usage_events
+         WHERE project_id = ? AND app_id = ? AND created_at >= ?`,
+      )
+      .get(projectId, appId, sinceIso) as {
+      events: number;
+      inputTokens: number;
+      outputTokens: number;
+      costUsd: number;
+    };
+    const byEndpoint = this.database.db
+      .prepare(
+        `SELECT endpoint, COUNT(*) AS events,
+                COALESCE(SUM(input_tokens + output_tokens),0) AS tokens
+         FROM usage_events
+         WHERE project_id = ? AND app_id = ? AND created_at >= ?
+         GROUP BY endpoint ORDER BY events DESC`,
+      )
+      .all(projectId, appId, sinceIso) as Array<{
+      endpoint: string;
+      events: number;
+      tokens: number;
+    }>;
+    const audit = this.database.db
+      .prepare(
+        `SELECT COUNT(*) AS events FROM audit_log
+         WHERE project_id = ? AND app_id = ? AND timestamp >= ?`,
+      )
+      .get(projectId, appId, sinceIso) as { events: number };
+    const byAuditAction = this.database.db
+      .prepare(
+        `SELECT action, COUNT(*) AS count FROM audit_log
+         WHERE project_id = ? AND app_id = ? AND timestamp >= ?
+         GROUP BY action ORDER BY count DESC`,
+      )
+      .all(projectId, appId, sinceIso) as Array<{
+      action: string;
+      count: number;
+    }>;
+    return {
+      available: true,
+      source: 'usage_events + audit_log',
+      since: sinceIso,
+      usageEvents: usage.events,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      costUsd: usage.costUsd,
+      byEndpoint,
+      auditEvents: audit.events,
+      byAuditAction,
+      // No per-request latency or entity distribution is persisted, and no
+      // blocked-request counter exists yet. Report them as unavailable
+      // instead of inventing numbers.
+      unavailable: [
+        'requestsOverTime',
+        'blockedRequests',
+        'detectionFailures',
+        'entityDistribution',
+        'privacyActionDistribution',
+        'detectorUsage',
+        'modelUsage',
+        'gatewayLatency',
+        'detectionLatency',
+      ],
+    };
+  }
+
+  private buildQuery(query: ListApplicationsQueryDto): {
+    where: string;
+    params: Record<string, unknown>;
+    order: string;
+    limit: number;
+    offset: number;
+  } {
+    const clauses: string[] = ['project_id = @projectId'];
+    const params: Record<string, unknown> = {
+      projectId: this.tenant.projectId,
+    };
+    if (query.search) {
+      clauses.push(
+        '(LOWER(app_name) LIKE @search OR LOWER(slug) LIKE @search OR LOWER(app_id) LIKE @search OR LOWER(description) LIKE @search)',
+      );
+      params.search = `%${query.search.toLowerCase()}%`;
+    }
+    if (query.status) {
+      clauses.push('status = @status');
+      params.status = query.status;
+    }
+    if (query.environment) {
+      clauses.push('environment = @environment');
+      params.environment = query.environment;
+    }
+    if (query.appType) {
+      clauses.push('app_type = @appType');
+      params.appType = query.appType;
+    }
+    const sortColumns: Record<string, string> = {
+      name: 'app_name',
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      status: 'status',
+      environment: 'environment',
+    };
+    const sort = sortColumns[query.sort ?? 'createdAt'] ?? 'created_at';
+    const order = query.order === 'asc' ? 'ASC' : 'DESC';
+    const pageSize = Math.min(Math.max(query.pageSize ?? 20, 1), 100);
+    const page = Math.max(query.page ?? 1, 1);
+    return {
+      where: `WHERE ${clauses.join(' AND ')}`,
+      params,
+      order: `ORDER BY ${sort} ${order}`,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    };
+  }
+
+  private documentFrom(
+    config: Partial<AppConfigDocument> | undefined,
+  ): AppConfigDocument {
+    return {
+      strategies: config?.strategies ?? { ...DEFAULT_STRATEGIES },
+      allowList: config?.allowList ?? [],
+      entityTypeAllowList: config?.entityTypeAllowList ?? [],
+      entityKeywordAllowList: config?.entityKeywordAllowList ?? {},
+      nerBackends: config?.nerBackends ?? [],
+      settings: { ...DEFAULT_APP_SETTINGS, ...(config?.settings ?? {}) },
+    };
   }
 }
 
 function toResponse(row: AppRow): AppResponse {
+  const settings = parseJson<Partial<AppSettings>>(row.settings, {});
   return {
     appId: row.appId,
     appName: row.appName,
@@ -161,6 +613,17 @@ function toResponse(row: AppRow): AppResponse {
     ),
     nerBackends: parseJson<string[]>(row.nerBackends, []),
     createdAt: row.createdAt,
+    slug: row.slug ?? row.appId,
+    description: row.description,
+    appType: row.appType as AppType,
+    environment: row.environment as AppEnvironment,
+    status: row.status as AppStatus,
+    tags: parseJson<string[]>(row.tags, []),
+    createdBy: row.createdBy,
+    updatedBy: row.updatedBy,
+    updatedAt: row.updatedAt ?? row.createdAt,
+    configVersion: row.configVersion,
+    settings: { ...DEFAULT_APP_SETTINGS, ...settings },
   };
 }
 

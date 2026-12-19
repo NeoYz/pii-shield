@@ -19,6 +19,7 @@ import { migration0016OidcStates } from './0016-oidc-states';
 import { migration0017ApiKeyScopes } from './0017-api-key-scopes';
 import { migration0018PolicyVersions } from './0018-policy-versions';
 import { migration0019SessionOwnership } from './0019-session-ownership';
+import { migration0020ApplicationManagement } from './0020-application-management';
 
 export const migrations: DatabaseMigration[] = [
   migration0001InitialSchema,
@@ -39,6 +40,7 @@ export const migrations: DatabaseMigration[] = [
   migration0017ApiKeyScopes,
   migration0018PolicyVersions,
   migration0019SessionOwnership,
+  migration0020ApplicationManagement,
 ];
 
 export type { DatabaseMigration };

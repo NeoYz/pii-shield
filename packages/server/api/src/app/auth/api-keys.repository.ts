@@ -104,6 +104,26 @@ export class ApiKeysRepository {
       .run(new Date().toISOString(), id);
   }
 
+  findById(id: string): ApiKeyRecord | null {
+    const row = this.database.db
+      .prepare(`${SELECT_API_KEY} WHERE id = ?`)
+      .get(id) as ApiKeyRow | undefined;
+    return row ? toRecord(row) : null;
+  }
+
+  /** Shorten a key's lifetime (rotation grace period). */
+  expire(id: string, atSeconds: number): boolean {
+    return (
+      this.database.db
+        .prepare(
+          `UPDATE api_keys SET expires_at = ?
+           WHERE id = ? AND revoked_at IS NULL
+             AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .run(atSeconds, id, atSeconds).changes > 0
+    );
+  }
+
   revoke(id: string): boolean {
     return (
       this.database.db

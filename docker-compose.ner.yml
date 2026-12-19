@@ -1,0 +1,28 @@
+# Local NER-enabled profile.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.ner.yml up --build
+#
+# Inference runs in-process (Transformers.js / ONNX Runtime), so no extra
+# service is added: the API gets the model configuration and a persistent
+# model cache. CPU is the default; there is no GPU requirement.
+services:
+  api:
+    environment:
+      TRANSFORMERS_NER_ENABLED: 'true'
+      TRANSFORMERS_NER_MODEL: ${TRANSFORMERS_NER_MODEL:-Xenova/bert-base-NER}
+      # Pin the revision for reproducible inference (see docs/audit/NER_BACKEND_INTEGRATION.md).
+      TRANSFORMERS_NER_REVISION: ${TRANSFORMERS_NER_REVISION:-}
+      TRANSFORMERS_NER_THRESHOLD: ${TRANSFORMERS_NER_THRESHOLD:-0.5}
+      TRANSFORMERS_NER_DTYPE: ${TRANSFORMERS_NER_DTYPE:-}
+      TRANSFORMERS_NER_MAX_INPUT_LENGTH: ${TRANSFORMERS_NER_MAX_INPUT_LENGTH:-4000}
+      # Optional JSON label map for a PII taxonomy model.
+      TRANSFORMERS_NER_LABELS: ${TRANSFORMERS_NER_LABELS:-}
+      TRANSFORMERS_CACHE_DIR: /models
+      # A deployment that enables NER for policy-mandated detection must not
+      # silently degrade.
+      NER_STRICT: ${NER_STRICT:-true}
+    volumes:
+      - model-cache:/models
+
+volumes:
+  model-cache:

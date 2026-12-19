@@ -47,6 +47,12 @@ import { PlatformModule } from '../platform/platform.module';
     PasswordResetRepository,
     PasswordResetService,
   ],
-  exports: [AuthService, AuthTokensService, LocalAuthService],
+  exports: [
+    AuthService,
+    AuthTokensService,
+    LocalAuthService,
+    ApiKeysService,
+    ApiKeysRepository,
+  ],
 })
 export class AuthModule {}

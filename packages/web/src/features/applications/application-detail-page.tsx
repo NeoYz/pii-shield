@@ -49,8 +49,33 @@ import {
   STRATEGIES,
   Strategy,
 } from '../../lib/types';
+import {
+  ApplicationAnalyticsTab,
+  ApplicationAuditTab,
+  ApplicationCredentialsTab,
+  ApplicationDevCenter,
+  ApplicationGatewayTab,
+  ApplicationOverviewTab,
+  ApplicationPlaygroundTab,
+  ApplicationPolicyTab,
+  ApplicationSettingsTab,
+  ApplicationStatusBadge,
+} from './application-v2-tabs';
 
-type Tab = 'strategies' | 'allow-lists' | 'ner' | 'danger';
+type Tab =
+  | 'overview'
+  | 'policy'
+  | 'strategies'
+  | 'allow-lists'
+  | 'ner'
+  | 'gateway'
+  | 'credentials'
+  | 'playground'
+  | 'analytics'
+  | 'audit'
+  | 'dev'
+  | 'settings'
+  | 'danger';
 
 const STRATEGY_HINTS: Record<Strategy, string> = {
   replace: 'Replace with a numbered placeholder ({{TYPE_n}}) — reversible.',
@@ -92,7 +117,7 @@ export default function AppDetailPage() {
   const app = appApi.data;
   const supported = entitiesApi.data ?? [];
 
-  const [tab, setTab] = useState<Tab>('strategies');
+  const [tab, setTab] = useState<Tab>('overview');
   const [busy, setBusy] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -311,14 +336,18 @@ export default function AppDetailPage() {
           </span>
         }
         actions={
-          <Badge tone="default">
-            {t('created')} {new Date(app.createdAt).toLocaleDateString()}
-          </Badge>
+          <>
+            <Badge tone="default">{app.environment}</Badge>
+            <ApplicationStatusBadge status={app.status} />
+            <Badge tone="info">v{app.configVersion}</Badge>
+          </>
         }
       />
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
-        <TabsList>
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="policy">Privacy policy</TabsTrigger>
           <TabsTrigger value="strategies">
             <Tags className="size-4" /> {t('Strategies')}
           </TabsTrigger>
@@ -328,6 +357,13 @@ export default function AppDetailPage() {
           <TabsTrigger value="ner">
             <Cpu className="size-4" /> {t('NER backends')}
           </TabsTrigger>
+          <TabsTrigger value="gateway">AI gateway</TabsTrigger>
+          <TabsTrigger value="credentials">API keys</TabsTrigger>
+          <TabsTrigger value="playground">Playground</TabsTrigger>
+          <TabsTrigger value="analytics">Analytics</TabsTrigger>
+          <TabsTrigger value="audit">Audit log</TabsTrigger>
+          <TabsTrigger value="dev">Integration</TabsTrigger>
+          <TabsTrigger value="settings">Settings</TabsTrigger>
           <TabsTrigger
             value="danger"
             className="data-[state=active]:border-destructive data-[state=active]:text-destructive"
@@ -335,6 +371,42 @@ export default function AppDetailPage() {
             <ShieldAlert className="size-4" /> {t('Danger zone')}
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="overview">
+          <ApplicationOverviewTab app={app} onChanged={appApi.reload} />
+        </TabsContent>
+
+        <TabsContent value="policy">
+          <ApplicationPolicyTab app={app} />
+        </TabsContent>
+
+        <TabsContent value="gateway">
+          <ApplicationGatewayTab app={app} onChanged={appApi.reload} />
+        </TabsContent>
+
+        <TabsContent value="credentials">
+          <ApplicationCredentialsTab app={app} />
+        </TabsContent>
+
+        <TabsContent value="playground">
+          <ApplicationPlaygroundTab app={app} />
+        </TabsContent>
+
+        <TabsContent value="analytics">
+          <ApplicationAnalyticsTab app={app} />
+        </TabsContent>
+
+        <TabsContent value="audit">
+          <ApplicationAuditTab app={app} />
+        </TabsContent>
+
+        <TabsContent value="dev">
+          <ApplicationDevCenter app={app} />
+        </TabsContent>
+
+        <TabsContent value="settings">
+          <ApplicationSettingsTab app={app} onChanged={appApi.reload} />
+        </TabsContent>
 
         <TabsContent value="strategies">
           <div className="flex flex-col gap-5">

@@ -215,7 +215,12 @@ export class AnonymizeService {
     });
 
     try {
-      this.resolveApp(appIdHeader);
+      const app = this.resolveApp(appIdHeader);
+      if (app && !app.settings.restoreEnabled) {
+        throw new ForbiddenException(
+          'Restoration is disabled for this application.',
+        );
+      }
 
       const record = this.sessions.get(dto.id, access);
       if (!record) {

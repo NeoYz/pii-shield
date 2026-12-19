@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -44,6 +45,7 @@ export class ProviderRegistry {
   private readonly circuits = new Map<string, CircuitState>();
   private readonly failureThreshold: number;
   private readonly cooldownMs: number;
+  private readonly strictModels: boolean;
   readonly defaultProvider: ProviderConfig;
 
   constructor(config: ConfigService) {
@@ -72,6 +74,8 @@ export class ProviderRegistry {
       config.get<string>('LLM_CIRCUIT_COOLDOWN_MS'),
       30_000,
     );
+    this.strictModels =
+      (config.get<string>('LLM_STRICT_MODELS') ?? 'false') === 'true';
   }
 
   /** Models advertised by `GET /v1/models` (configured + routed). */
@@ -103,6 +107,9 @@ export class ProviderRegistry {
     }
     for (const provider of this.providers.values()) {
       if (provider.models.includes(model)) return { provider, model };
+    }
+    if (this.strictModels) {
+      throw new NotFoundException(`Model '${model}' not found.`);
     }
     return { provider: this.defaultProvider, model };
   }

@@ -157,6 +157,65 @@ export class PolicyService {
     return canRestore(this.effectiveForRequest({ appId }), role);
   }
 
+  /**
+   * Effective policy for one application with every contributing layer and
+   * its source, so the UI can explain inheritance instead of showing only the
+   * merged result.
+   */
+  effectiveForApplication(appId: string): {
+    appId: string;
+    effective: ReturnType<typeof mergePolicyLayers>;
+    layers: Array<{
+      scope: PolicyScopeType;
+      scopeId: string;
+      version: number | null;
+      document: Partial<PolicyDocument>;
+    }>;
+    lockedFields: string[];
+    conflicts: Array<{ field: string; scopes: string[] }>;
+  } {
+    if (!this.apps.findAny(appId)) {
+      throw new NotFoundException(`Application '${appId}' not found.`);
+    }
+    const sources: Array<[PolicyScopeType, string]> = [
+      ['platform', PLATFORM_SCOPE_ID],
+      ['project', this.tenant.projectId],
+      ['application', appId],
+    ];
+    const layers = sources.map(([scope, scopeId]) => {
+      const record = this.repository.findPublished(scope, scopeId);
+      return {
+        scope,
+        scopeId,
+        version: record?.version ?? null,
+        document: record?.document ?? {},
+      };
+    });
+    const effective = mergePolicyLayers(
+      layers.map((layer) => ({ scope: layer.scope, document: layer.document })),
+    );
+    const platformFields = Object.keys(layers[0].document);
+    const conflicts = platformFields
+      .map((field) => ({
+        field,
+        scopes: layers
+          .filter(
+            (layer) =>
+              (layer.document as Record<string, unknown>)[field] !== undefined,
+          )
+          .map((layer) => `${layer.scope}:${layer.scopeId}`),
+      }))
+      .filter((entry) => entry.scopes.length > 1);
+    return {
+      appId,
+      effective,
+      layers,
+      // Fields constrained by the platform layer cannot be relaxed below it.
+      lockedFields: platformFields,
+      conflicts,
+    };
+  }
+
   /** Dry-run: no state is persisted and no PII is touched. */
   simulate(input: {
     appId?: string;
@@ -201,7 +260,7 @@ export class PolicyService {
       }
       return;
     }
-    if (!this.apps.find(scopeId)) {
+    if (!this.apps.findAny(scopeId)) {
       throw new NotFoundException(`Application '${scopeId}' not found.`);
     }
   }

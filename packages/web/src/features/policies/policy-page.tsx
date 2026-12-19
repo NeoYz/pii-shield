@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   History,
@@ -32,7 +33,7 @@ import { useApi } from '../../hooks/use-api';
 import { api, errorMessage } from '../../lib/api';
 import { getActiveProjectId } from '../../lib/project';
 import {
-  AppRecord,
+  AppListResponse,
   PolicyDiff,
   PolicySimulation,
   PolicyVersion,
@@ -58,8 +59,14 @@ const DEFAULT_ENTITIES = `[
 export default function PolicyPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [scopeType, setScopeType] = useState<ScopeType>('platform');
-  const [selectedApp, setSelectedApp] = useState('');
+  const [searchParams] = useSearchParams();
+  const [scopeType, setScopeType] = useState<ScopeType>(() => {
+    const scope = searchParams.get('scope');
+    return scope === 'application' || scope === 'project' ? scope : 'platform';
+  });
+  const [selectedApp, setSelectedApp] = useState(
+    () => searchParams.get('appId') ?? '',
+  );
   const [editor, setEditor] = useState<{
     version?: number;
     text: string;
@@ -71,7 +78,7 @@ export default function PolicyPage() {
   const [requestText, setRequestText] = useState('');
   const [diff, setDiff] = useState<PolicyDiff | null>(null);
 
-  const appsApi = useApi<AppRecord[]>('/apps');
+  const appsApi = useApi<AppListResponse>('/apps?pageSize=100');
   const projectsApi = useApi<Project[]>('/projects');
   const activeProject = getActiveProjectId();
   const projectId = activeProject ?? projectsApi.data?.[0]?.id ?? '';
@@ -221,7 +228,7 @@ export default function PolicyPage() {
               onChange={(event) => setSelectedApp(event.target.value)}
             >
               <option value="">{t('Select an application')}</option>
-              {(appsApi.data ?? []).map((app) => (
+              {(appsApi.data?.items ?? []).map((app) => (
                 <option key={app.appId} value={app.appId}>
                   {app.appName}
                 </option>

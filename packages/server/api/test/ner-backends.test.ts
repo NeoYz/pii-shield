@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chunkText,
+  dedupeSpans,
+  NYM_PII_LABEL_MAP,
   TransformersNerRecognizer,
   transformersNerSettingsFromEnv,
   toRecognizerResults,
   TokenClassificationOutput,
 } from '../src/app/pii/recognizers/transformers-ner';
+import {
+  codePointSpanToUtf16,
+  utf16ToCodePointIndex,
+} from '../src/app/pii/recognizers/offsets';
 import {
   PresidioNerRecognizer,
   presidioNerSettingsFromEnv,
@@ -48,7 +55,7 @@ test('toRecognizerResults maps labels, merges word pieces and filters by score',
   assert.equal(results[1].entityType, 'ORGANIZATION');
 });
 
-test('TransformersNerRecognizer caches and tolerates pipeline failures', async () => {
+test('TransformersNerRecognizer caches and fails closed on pipeline errors', async () => {
   const settings = transformersNerSettingsFromEnv({
     TRANSFORMERS_NER_ENABLED: 'true',
     TRANSFORMERS_NER_THRESHOLD: '0.5',
@@ -79,7 +86,10 @@ test('TransformersNerRecognizer caches and tolerates pipeline failures', async (
       throw new Error('model unavailable');
     },
   );
-  assert.deepEqual(await broken.analyzeAsync('Other text'), []);
+  await assert.rejects(
+    () => broken.analyzeAsync('Other text'),
+    /Transformers NER inference failed.*model unavailable/,
+  );
 });
 
 test('TransformersNerRecognizer is inert when disabled', async () => {
@@ -244,4 +254,145 @@ test('dtype is forwarded to the pipeline factory', async () => {
   );
   await recognizer.analyzeAsync(text);
   assert.deepEqual(seen[0], { dtype: 'q8' });
+});
+
+/* ------------------------------------------------------------------ */
+/* Unicode offsets and chunking                                       */
+/* ------------------------------------------------------------------ */
+
+test('UTF-16 offsets are preserved for emoji, supplementary, Persian, Arabic and combining marks', () => {
+  const samples = [
+    '😀 Rahul Sharma',
+    '𝟙𝟚𝟛 Rahul Sharma',
+    'راهول شارما Rahul',
+    'محمد عبدالله Rahul',
+    'e\u0301 Rahul Sharma',
+    'Rahul Sharma در تهران',
+  ];
+  for (const text of samples) {
+    const start = text.indexOf('Rahul');
+    if (start < 0) continue;
+    const end = start + 'Rahul'.length;
+    const output: TokenClassificationOutput[] = [
+      { entity_group: 'PER', word: 'Rahul', score: 0.99, start, end },
+    ];
+    const results = toRecognizerResults(text, output, 0.5);
+    assert.equal(results.length, 1, text);
+    assert.equal(text.slice(results[0].start, results[0].end), 'Rahul');
+  }
+});
+
+test('Python code-point offsets are converted to UTF-16 offsets', () => {
+  const text = '😀 Rahul';
+  const utf16 = text.indexOf('Rahul'); // 3 in JS
+  assert.equal(utf16, 3);
+  // Python counts the emoji as one code point (2).
+  assert.deepEqual(codePointSpanToUtf16(text, 2, 7), {
+    start: 3,
+    end: 8,
+  });
+  assert.equal(utf16ToCodePointIndex(text, 3), 2);
+  assert.deepEqual(codePointSpanToUtf16('abc', 0, 3), { start: 0, end: 3 });
+});
+
+test('long text is chunked with overlap and original offsets', () => {
+  const text = Array.from({ length: 40 }, (_, index) => `word${index}`).join(
+    ' ',
+  );
+  const chunks = chunkText(text, 50, 10);
+  assert.ok(chunks.length > 1);
+  assert.equal(chunks[0].start, 0);
+  assert.equal(
+    chunks[chunks.length - 1].start + chunks[chunks.length - 1].text.length,
+    text.length,
+  );
+  for (let index = 1; index < chunks.length; index += 1) {
+    assert.ok(
+      chunks[index].start <=
+        chunks[index - 1].start + chunks[index - 1].text.length,
+    );
+    assert.equal(
+      text.slice(
+        chunks[index].start,
+        chunks[index].start + chunks[index].text.length,
+      ),
+      chunks[index].text,
+    );
+  }
+  assert.equal(chunkText('short', 50)[0].text, 'short');
+});
+
+test('overlapping chunk duplicates are removed deterministically', () => {
+  const results = dedupeSpans([
+    { entityType: 'PERSON', start: 0, end: 5, score: 0.7, recognizer: 'x' },
+    { entityType: 'PERSON', start: 0, end: 5, score: 0.9, recognizer: 'x' },
+    { entityType: 'LOCATION', start: 6, end: 10, score: 0.8, recognizer: 'x' },
+  ]);
+  assert.equal(results.length, 2);
+  assert.equal(results[0].score, 0.9);
+});
+
+test('a PII model taxonomy maps onto canonical entity types', () => {
+  const text = 'Rahul Sharma lives in Mumbai. Email rahul@example.com.';
+  const personStart = text.indexOf('Rahul');
+  const output: TokenClassificationOutput[] = [
+    {
+      entity_group: 'GIVEN_NAME',
+      word: 'Rahul',
+      score: 0.9,
+      start: personStart,
+      end: personStart + 5,
+    },
+    {
+      entity_group: 'SURNAME',
+      word: 'Sharma',
+      score: 0.9,
+      start: personStart + 6,
+      end: personStart + 12,
+    },
+    {
+      entity_group: 'CITY',
+      word: 'Mumbai',
+      score: 0.9,
+      start: text.indexOf('Mumbai'),
+      end: text.indexOf('Mumbai') + 6,
+    },
+    {
+      entity_group: 'EMAIL',
+      word: 'rahul@example.com',
+      score: 0.9,
+      start: text.indexOf('rahul@'),
+      end: text.indexOf('rahul@') + 17,
+    },
+  ];
+  const results = toRecognizerResults(text, output, 0.5, NYM_PII_LABEL_MAP);
+  assert.deepEqual(
+    results.map((result) => result.entityType),
+    ['PERSON', 'LOCATION', 'EMAIL_ADDRESS'],
+  );
+});
+
+test('requested but unavailable NER backends are reported as failures', async () => {
+  const coordinator = new NerCoordinator([
+    new TransformersNerBackend(
+      new TransformersNerRecognizer(
+        transformersNerSettingsFromEnv({} as NodeJS.ProcessEnv),
+      ),
+    ),
+  ]);
+  const report = await coordinator.analyzeDetailed(text, ['transformers']);
+  assert.equal(report.failures.length, 1);
+  assert.equal(report.failures[0].backend, 'transformers');
+  assert.match(report.failures[0].message, /disabled/);
+
+  await assert.rejects(
+    () =>
+      coordinator.analyzeDetailed(text, ['transformers'], undefined, {
+        strict: true,
+      }),
+    /Required NER backend/,
+  );
+  // Unknown backend ids are failures too.
+  const unknown = await coordinator.analyzeDetailed(text, ['does-not-exist']);
+  assert.equal(unknown.failures[0].message, 'backend is not configured');
 });

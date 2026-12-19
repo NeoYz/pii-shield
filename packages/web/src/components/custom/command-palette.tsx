@@ -12,7 +12,7 @@ import {
   CommandSeparator,
 } from '../ui/command';
 import { useApi } from '../../hooks/use-api';
-import { AppRecord, MeResponse } from '../../lib/types';
+import { AppListResponse, MeResponse } from '../../lib/types';
 import { visibleNavItems } from '../../lib/navigation';
 import { toggleTheme } from '../../lib/theme';
 import { clearAuth, getAuth } from '../../lib/auth';
@@ -27,7 +27,8 @@ export function CommandPalette({
 }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { data: apps } = useApi<AppRecord[]>('/apps');
+  const { data: appsPage } = useApi<AppListResponse>('/apps?pageSize=100');
+  const apps = appsPage?.items ?? [];
   const meApi = useApi<MeResponse>('/me');
 
   useEffect(() => {

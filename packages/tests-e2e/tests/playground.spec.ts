@@ -14,8 +14,13 @@ test.describe('playground', () => {
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
 
-    await expect(page.getByText('{{PERSON_1}}').first()).toBeVisible();
-    await expect(page.getByText('{{EMAIL_ADDRESS_1}}').first()).toBeVisible();
+    // Placeholders may carry a per-deployment namespace (PII_<ns>_TYPE_n).
+    await expect(
+      page.getByText(/\{\{(?:PII_[^}]*_)?PERSON_1\}\}/).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/\{\{(?:PII_[^}]*_)?EMAIL_ADDRESS_1\}\}/).first(),
+    ).toBeVisible();
 
     await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(

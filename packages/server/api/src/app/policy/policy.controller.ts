@@ -31,6 +31,12 @@ export class PolicyController {
     });
   }
 
+  @Get('effective/:appId')
+  @RequireUser()
+  effective(@Param('appId') appId: string) {
+    return this.policies.effectiveForApplication(appId);
+  }
+
   @Get(':scopeType/:scopeId')
   @RequireUser()
   list(

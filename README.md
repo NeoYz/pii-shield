@@ -29,6 +29,7 @@ pii-shield/
 │   ├── web/              React admin console (Vite, Tailwind, shadcn-style UI)
 │   ├── sidecar/          Presidio NER sidecar + fine-tuning worker (Python)
 │   ├── tests-e2e/        Playwright end-to-end tests
+│   ├── tests-sdk/        Official OpenAI SDK integration tests (TS + Python)
 │   └── vendor/           Vendored privacy-redact (Apache-2.0) with locale packs
 ├── observability/        Grafana dashboard + OTel collector config
 ├── docker-compose.yml
@@ -131,6 +132,7 @@ bun run lint:eslint # ESLint
 bun run test        # API tests (node:test via tsx, AES backend)
 bun run test:pqc    # PQC backend tests
 bun run test:e2e    # Playwright against a running stack
+cd packages/tests-sdk && bash run-e2e.sh  # OpenAI SDKs -> gateway -> controlled upstream
 bun run build
 ```
 
@@ -146,6 +148,8 @@ docker compose -f docker-compose.production.yml up -d --build
 ```
 
 Optional profiles: `observability` (Grafana LGTM on :3000) and `presidio` (NER sidecar on :5002).
+Local NER (in-process ONNX) is enabled with the override file:
+`docker compose -f docker-compose.yml -f docker-compose.ner.yml up --build`.
 
 ## Security
 

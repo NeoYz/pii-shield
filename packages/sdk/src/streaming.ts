@@ -24,8 +24,19 @@ export class StreamingDeanonymizer {
     entityMapping: Record<string, string>,
     hashMapping?: Record<string, string>,
     encryptMapping?: Record<string, string>,
+    options: { jsonEscape?: boolean } = {},
   ) {
-    this.mapping = mergeMappings(entityMapping, encryptMapping, hashMapping);
+    const merged = mergeMappings(entityMapping, encryptMapping, hashMapping);
+    // Inside a JSON string a restored value must be escaped, otherwise a
+    // quote or newline in the PII would corrupt the document structure.
+    this.mapping = options.jsonEscape
+      ? Object.fromEntries(
+          Object.entries(merged).map(([key, value]) => [
+            key,
+            escapeJsonString(value),
+          ]),
+        )
+      : merged;
     this.restoreExact = createExactRestorer(this.mapping);
     this.keysSorted = Object.keys(this.mapping).sort(
       (a, b) => b.length - a.length,
@@ -77,4 +88,9 @@ export class StreamingDeanonymizer {
     }
     return 0;
   }
+}
+
+/** Escape a value for insertion inside a JSON string literal. */
+export function escapeJsonString(value: string): string {
+  return JSON.stringify(value).slice(1, -1);
 }

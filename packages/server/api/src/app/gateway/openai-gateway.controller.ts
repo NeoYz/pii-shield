@@ -56,22 +56,28 @@ export class OpenAiGatewayController {
   ) {
     const boundApp = authorizedAppId(principal, appId);
     const access = this.access(principal, shared);
+    const cancel = new AbortController();
     if (dto.stream) {
       reply.header('Content-Type', 'text/event-stream; charset=utf-8');
       reply.header('Cache-Control', 'no-cache, no-transform');
       reply.header('X-Accel-Buffering', 'no');
-      return new StreamableFile(
-        Readable.from(
-          this.gateway.streamChunks(
-            dto,
-            boundApp,
-            conversationId,
-            access,
-            principal,
-          ),
+      const stream = Readable.from(
+        this.gateway.streamChunks(
+          dto,
+          boundApp,
+          conversationId,
+          access,
+          principal,
+          cancel.signal,
         ),
-        { type: 'text/event-stream' },
       );
+      // A disconnected client must stop the upstream request: abort the
+      // upstream signal immediately and return the generator.
+      reply.raw.on('close', () => {
+        cancel.abort();
+        if (!reply.raw.writableEnded) stream.destroy();
+      });
+      return new StreamableFile(stream, { type: 'text/event-stream' });
     }
     return this.gateway.chat(dto, boundApp, conversationId, access, principal);
   }

@@ -2,8 +2,10 @@ import {
   BadGatewayException,
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -76,6 +78,14 @@ interface Choice {
   finish_reason?: string | null;
 }
 
+interface StreamContext {
+  id: string;
+  created: number;
+  model: string;
+  sawDone: boolean;
+  malformed: number;
+}
+
 export interface UpstreamResponse {
   id?: string;
   object?: string;
@@ -93,6 +103,7 @@ export interface UpstreamResponse {
 export interface SanitizedPayload {
   messages: Message[];
   tools?: unknown[];
+  metadata?: Record<string, unknown>;
 }
 
 /**
@@ -118,6 +129,7 @@ export class OpenAiGatewayService {
   private readonly tenant = new TenantService();
   private readonly maxRetries: number;
   private readonly timeoutMs: number;
+  private readonly requireStreamDone: boolean;
   private readonly egress: EgressPolicy;
 
   /** Injectable for tests. */
@@ -143,11 +155,20 @@ export class OpenAiGatewayService {
     this.toolPolicy = ToolDisclosurePolicy.fromConfig(config);
     this.maxRetries = nonNegativeInt(config.get<string>('LLM_MAX_RETRIES'), 2);
     this.timeoutMs = positiveInt(config.get<string>('LLM_TIMEOUT_MS'), 60_000);
+    this.requireStreamDone =
+      (config.get<string>('GATEWAY_REQUIRE_STREAM_DONE') ?? 'false') === 'true';
     this.egress = EgressPolicy.fromConfig(config);
   }
 
-  listModels(): Array<{ id: string; object: 'model'; owned_by: string }> {
-    return this.providers.listModels();
+  listModels(): Array<{
+    id: string;
+    object: 'model';
+    created: number;
+    owned_by: string;
+  }> {
+    return this.providers
+      .listModels()
+      .map((model) => ({ created: 0, ...model }));
   }
 
   async chat(
@@ -157,7 +178,13 @@ export class OpenAiGatewayService {
     access: ConversationAccess = { ownerId: 'anonymous', shared: false },
     principal?: Principal,
   ): Promise<UpstreamResponse> {
+    this.assertSupportedParameters(dto);
     const app = this.resolveApp(appId);
+    this.apps.assertRequestAllowed(app, {
+      model: dto.model,
+      stream: dto.stream,
+      maxTokens: dto.max_completion_tokens ?? dto.max_tokens,
+    });
     const conversation = this.conversation(
       conversationId(dto, conversationIdHeader),
       appId,
@@ -175,8 +202,15 @@ export class OpenAiGatewayService {
       const resolved = this.providers.resolve(dto.model);
       this.assertDestination(policy, resolved.provider.baseUrl);
       const response = await this.callUpstream(
-        this.upstreamBody(dto, sanitized, resolved),
+        this.upstreamBody(
+          dto,
+          sanitized,
+          resolved,
+          this.apps.outputTokenCap(app),
+        ),
         resolved,
+        undefined,
+        this.apps.requestTimeout(app, this.timeoutMs),
       );
       const payload = (await response.json()) as UpstreamResponse;
       const restored = await this.restoreResponse(
@@ -185,7 +219,9 @@ export class OpenAiGatewayService {
         policy,
         appId,
         principal,
+        app?.settings.restoreEnabled !== false,
       );
+      const normalized = normalizeCompletion(restored, dto.model);
       this.billing?.settle(hold, {
         appId: appId ?? '',
         endpoint: '/v1/chat/completions',
@@ -195,7 +231,7 @@ export class OpenAiGatewayService {
         inputTokens: payload.usage?.prompt_tokens,
         outputTokens: payload.usage?.completion_tokens,
       });
-      return { ...restored, model: dto.model };
+      return normalized;
     } catch (cause) {
       this.billing?.release(hold);
       throw cause;
@@ -212,8 +248,15 @@ export class OpenAiGatewayService {
     conversationIdHeader?: string,
     access: ConversationAccess = { ownerId: 'anonymous', shared: false },
     principal?: Principal,
+    clientSignal?: AbortSignal,
   ): AsyncGenerator<string> {
+    this.assertSupportedParameters(dto);
     const app = this.resolveApp(appId);
+    this.apps.assertRequestAllowed(app, {
+      model: dto.model,
+      stream: true,
+      maxTokens: dto.max_completion_tokens ?? dto.max_tokens,
+    });
     const conversation = this.conversation(
       conversationId(dto, conversationIdHeader),
       appId,
@@ -225,6 +268,15 @@ export class OpenAiGatewayService {
       text: JSON.stringify(dto.messages),
     });
     let settled = false;
+    const upstreamAbort = new AbortController();
+    if (clientSignal) {
+      if (clientSignal.aborted) upstreamAbort.abort();
+      else {
+        clientSignal.addEventListener('abort', () => upstreamAbort.abort(), {
+          once: true,
+        });
+      }
+    }
     try {
       const policy =
         this.policies?.effectiveForRequest({ appId }) ?? mergePolicyLayers([]);
@@ -232,10 +284,18 @@ export class OpenAiGatewayService {
       const resolved = this.providers.resolve(dto.model);
       this.assertDestination(policy, resolved.provider.baseUrl);
       const response = await this.callUpstream(
-        this.upstreamBody(dto, sanitized, resolved),
+        this.upstreamBody(
+          dto,
+          sanitized,
+          resolved,
+          this.apps.outputTokenCap(app),
+        ),
         resolved,
+        upstreamAbort.signal,
+        this.apps.requestTimeout(app, this.timeoutMs),
       );
       const snapshot = await conversation.mappingSnapshot();
+      const jsonEscape = isJsonResponseFormat(dto.response_format);
       const restorers = new Map<number, StreamingDeanonymizer>();
       const restorerFor = (index: number): StreamingDeanonymizer => {
         let restorer = restorers.get(index);
@@ -244,6 +304,7 @@ export class OpenAiGatewayService {
             snapshot.entityMapping,
             undefined,
             snapshot.encryptMapping,
+            { jsonEscape },
           );
           restorers.set(index, restorer);
         }
@@ -254,9 +315,19 @@ export class OpenAiGatewayService {
       if (!body) throw new BadGatewayException('LLM returned an empty stream');
       const reader = body.getReader();
       const decoder = new TextDecoder();
+      const context: StreamContext = {
+        id: `chatcmpl-${randomUUID()}`,
+        created: Math.floor(Date.now() / 1000),
+        model: dto.model,
+        sawDone: false,
+        malformed: 0,
+      };
       let buffer = '';
       try {
         while (true) {
+          if (clientSignal?.aborted) {
+            throw new BadGatewayException('Upstream request was cancelled.');
+          }
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
@@ -264,22 +335,43 @@ export class OpenAiGatewayService {
           while (newline >= 0) {
             const line = buffer.slice(0, newline).replace(/\r$/, '');
             buffer = buffer.slice(newline + 1);
-            yield* this.handleSseLine(line, restorerFor);
+            yield* this.handleSseLine(line, restorerFor, context);
             newline = buffer.indexOf('\n');
           }
         }
-        if (buffer.trim())
-          yield* this.handleSseLine(buffer.trim(), restorerFor);
+        if (buffer.trim()) {
+          yield* this.handleSseLine(buffer.trim(), restorerFor, context);
+        }
         for (const [index, restorer] of restorers) {
           const tail = restorer.flush();
           if (tail) {
             yield `data: ${JSON.stringify({
-              choices: [{ index, delta: { content: tail } }],
+              id: context.id,
+              object: 'chat.completion.chunk',
+              created: context.created,
+              model: context.model,
+              choices: [
+                { index, delta: { content: tail }, finish_reason: null },
+              ],
             })}\n\n`;
           }
         }
+        if (context.malformed > 0) {
+          throw new BadGatewayException(
+            'Upstream stream contained malformed data events',
+          );
+        }
+        if (this.requireStreamDone && !context.sawDone) {
+          throw new BadGatewayException(
+            'Upstream stream ended before the [DONE] event',
+          );
+        }
         yield 'data: [DONE]\n\n';
       } finally {
+        // Client cancellation or an upstream error must stop the upstream
+        // request, not leave it running in the background.
+        upstreamAbort.abort();
+        await reader.cancel().catch(() => undefined);
         reader.releaseLock();
       }
       this.billing?.settle(hold, {
@@ -297,30 +389,41 @@ export class OpenAiGatewayService {
   private *handleSseLine(
     line: string,
     restorerFor: (index: number) => StreamingDeanonymizer,
+    context: StreamContext,
   ): Generator<string> {
     if (!line) {
       yield '\n';
       return;
     }
     if (!line.startsWith('data:')) {
+      // SSE comments / event names are protocol metadata, never model text.
       yield `${line}\n`;
       return;
     }
     const data = line.slice(5).trim();
-    if (data === '[DONE]') return; // emitted once, after the restorers flush
-    try {
-      const parsed = JSON.parse(data) as UpstreamResponse;
-      for (const choice of parsed.choices ?? []) {
-        if (typeof choice.delta?.content === 'string') {
-          choice.delta.content = restorerFor(choice.index ?? 0).feed(
-            choice.delta.content,
-          );
-        }
-      }
-      yield `data: ${JSON.stringify(parsed)}\n\n`;
-    } catch {
-      yield `${line}\n\n`;
+    if (data === '[DONE]') {
+      context.sawDone = true;
+      return; // emitted once, after the restorers flush
     }
+    let parsed: UpstreamResponse;
+    try {
+      parsed = JSON.parse(data) as UpstreamResponse;
+    } catch {
+      // Never forward an unparsed payload: it bypasses restoration and could
+      // carry raw model output. The stream fails after the current chunk.
+      context.malformed += 1;
+      this.logger.warn('Discarding a malformed upstream SSE data event.');
+      return;
+    }
+    const chunk = normalizeChunk(parsed, context);
+    for (const choice of chunk.choices ?? []) {
+      if (typeof choice.delta?.content === 'string') {
+        choice.delta.content = restorerFor(choice.index ?? 0).feed(
+          choice.delta.content,
+        );
+      }
+    }
+    yield `data: ${JSON.stringify(chunk)}\n\n`;
   }
 
   private async sanitize(
@@ -350,6 +453,9 @@ export class OpenAiGatewayService {
           this.sanitizeMessage(message as Message, transform),
         ),
         tools: dto.tools ? this.sanitizeTools(dto.tools, transform) : undefined,
+        metadata: dto.metadata
+          ? (mapStructured(dto.metadata, transform) as Record<string, unknown>)
+          : undefined,
       };
       // Block/quarantine before the conversation state is persisted and
       // before anything is sent upstream.
@@ -441,6 +547,7 @@ export class OpenAiGatewayService {
       if (typeof fn.description === 'string') texts.push(fn.description);
       texts.push(...collectTransformStrings(fn.parameters));
     }
+    if (dto.metadata) texts.push(...collectTransformStrings(dto.metadata));
     return texts;
   }
 
@@ -506,6 +613,7 @@ export class OpenAiGatewayService {
     dto: ChatCompletionDto,
     sanitized: SanitizedPayload,
     resolved: ResolvedProvider,
+    outputCap?: number,
   ): Record<string, unknown> {
     const body: Record<string, unknown> = {
       model: resolved.model,
@@ -531,7 +639,16 @@ export class OpenAiGatewayService {
     for (const key of passthrough) {
       if (dto[key] !== undefined) body[key] = dto[key];
     }
+    if (outputCap !== undefined) {
+      if (
+        body.max_tokens === undefined &&
+        body.max_completion_tokens === undefined
+      ) {
+        body.max_tokens = outputCap;
+      }
+    }
     if (sanitized.tools?.length) body.tools = sanitized.tools;
+    if (sanitized.metadata) body.metadata = sanitized.metadata;
     // `user` is deliberately not forwarded: it is an end-user identifier.
     return body;
   }
@@ -539,6 +656,8 @@ export class OpenAiGatewayService {
   private async callUpstream(
     body: Record<string, unknown>,
     resolved: ResolvedProvider,
+    externalSignal?: AbortSignal,
+    timeoutMs: number = this.timeoutMs,
   ): Promise<Response> {
     const attempts = this.maxRetries + 1;
     let lastError: unknown;
@@ -551,7 +670,7 @@ export class OpenAiGatewayService {
     for (let attempt = 0; attempt < attempts; attempt++) {
       this.providers.ensureAvailable(resolved.provider.id);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       timer.unref?.();
       try {
         const response = await this.fetchImpl(target, {
@@ -563,7 +682,9 @@ export class OpenAiGatewayService {
               : {}),
           },
           body: JSON.stringify(body),
-          signal: controller.signal,
+          signal: externalSignal
+            ? AbortSignal.any([controller.signal, externalSignal])
+            : controller.signal,
           // Redirects could point at a denied destination.
           redirect: 'error',
         });
@@ -573,25 +694,50 @@ export class OpenAiGatewayService {
         }
         if (response.status === 429 || response.status >= 500) {
           this.providers.recordFailure(resolved.provider.id);
-          lastError = new BadGatewayException(
-            `LLM endpoint returned ${response.status}`,
-          );
+          lastError =
+            response.status === 429
+              ? new HttpException(
+                  'Upstream model provider rate limit exceeded.',
+                  429,
+                )
+              : new BadGatewayException(
+                  `LLM endpoint returned ${response.status}`,
+                );
           if (attempt < attempts - 1) {
             await this.sleepImpl(backoff(attempt));
             continue;
           }
           throw lastError;
         }
+        if (response.status === 404) {
+          throw new NotFoundException(
+            'The upstream model or endpoint was not found.',
+          );
+        }
+        if (response.status === 400) {
+          throw new BadRequestException(
+            'The upstream model provider rejected the request.',
+          );
+        }
         throw new BadGatewayException(
           `LLM endpoint returned ${response.status}`,
         );
       } catch (cause) {
-        if (cause instanceof BadGatewayException) throw cause;
+        if (cause instanceof HttpException) {
+          throw cause;
+        }
+        if (externalSignal?.aborted) {
+          // Client went away: no retry, no new upstream request.
+          throw new BadGatewayException('Upstream request was cancelled.');
+        }
         this.providers.recordFailure(resolved.provider.id);
         lastError = cause;
         if (attempt < attempts - 1) {
           await this.sleepImpl(backoff(attempt));
           continue;
+        }
+        if ((cause as Error)?.name === 'AbortError') {
+          throw new BadGatewayException('LLM call timed out.');
         }
         throw new BadGatewayException(
           `LLM call failed: ${(cause as Error).message}`,
@@ -611,9 +757,13 @@ export class OpenAiGatewayService {
     policy?: EffectivePolicy,
     appId?: string,
     principal?: Principal,
+    allowRestoration = true,
   ): Promise<UpstreamResponse> {
+    if (!allowRestoration) return payload;
     const snapshot = await conversation.mappingSnapshot();
     const restore = restorer(snapshot);
+    const restoreContent = (text: string): string =>
+      restoreStructured(text, restore);
     return {
       ...payload,
       choices: (payload.choices ?? []).map((choice) => ({
@@ -623,7 +773,7 @@ export class OpenAiGatewayService {
               ...choice.message,
               content:
                 typeof choice.message.content === 'string'
-                  ? restore(choice.message.content)
+                  ? restoreContent(choice.message.content)
                   : choice.message.content,
               refusal:
                 typeof choice.message.refusal === 'string'
@@ -700,9 +850,93 @@ export class OpenAiGatewayService {
     }
   }
 
+  /**
+   * Reject parameters that would materially change semantics but are not
+   * implemented (never silently ignore them).
+   */
+  private assertSupportedParameters(dto: ChatCompletionDto): void {
+    if (dto.functions !== undefined || dto.function_call !== undefined) {
+      throw new BadRequestException(
+        'Legacy functions/function_call are not supported; use tools/tool_choice.',
+      );
+    }
+  }
+
   private resolveApp(appId?: string): AppResponse | null {
     if (!appId) return null;
     return this.apps.find(appId);
+  }
+}
+
+/** Fill the fields an OpenAI SDK requires, without inventing content. */
+export function normalizeCompletion(
+  payload: UpstreamResponse,
+  requestedModel: string,
+): UpstreamResponse {
+  const created =
+    typeof payload.created === 'number'
+      ? payload.created
+      : Math.floor(Date.now() / 1000);
+  return {
+    ...payload,
+    id: payload.id || `chatcmpl-${randomUUID()}`,
+    object: payload.object || 'chat.completion',
+    created,
+    model: requestedModel,
+    choices: (payload.choices ?? []).map((choice, index) => ({
+      ...choice,
+      index: choice.index ?? index,
+      finish_reason: choice.finish_reason ?? 'stop',
+      message: choice.message
+        ? { ...choice.message, role: choice.message.role ?? 'assistant' }
+        : { role: 'assistant', content: null },
+    })),
+  };
+}
+
+function normalizeChunk(
+  payload: UpstreamResponse,
+  context: StreamContext,
+): UpstreamResponse {
+  return {
+    ...payload,
+    id: payload.id || context.id,
+    object: payload.object || 'chat.completion.chunk',
+    created: payload.created ?? context.created,
+    model: payload.model || context.model,
+    choices: (payload.choices ?? []).map((choice, index) => ({
+      ...choice,
+      index: choice.index ?? index,
+      delta: choice.delta ?? {},
+      finish_reason: choice.finish_reason ?? null,
+    })),
+  };
+}
+
+/** True when the caller asked for a JSON object/schema response. */
+export function isJsonResponseFormat(format: unknown): boolean {
+  if (typeof format === 'string') return format === 'json_object';
+  const record = asRecord(format);
+  return record?.type === 'json_object' || record?.type === 'json_schema';
+}
+
+/**
+ * Restore a completion body that may be JSON: parse, restore string leaves,
+ * re-serialize. This keeps the document valid when PII contains quotes or
+ * newlines; non-JSON text falls back to exact-token restoration.
+ */
+export function restoreStructured(
+  text: string,
+  restore: (text: string) => string,
+): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('['))
+    return restore(text);
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return JSON.stringify(mapStructured(parsed, restore));
+  } catch {
+    return restore(text);
   }
 }
 

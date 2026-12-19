@@ -80,7 +80,7 @@ function setup(overrides: Record<string, string> = {}) {
     policies,
   );
   gateway.sleepImpl = async () => undefined;
-  return { db, tenant, gateway, providers, billing, policies };
+  return { db, tenant, gateway, providers, billing, policies, apps };
 }
 
 function request(
@@ -497,5 +497,54 @@ test('gateway usage is metered with upstream token counts', async () => {
   assert.equal(events.length, 1);
   assert.equal(events[0].inputTokens, 50);
   assert.equal(events[0].outputTokens, 10);
+  db.onModuleDestroy();
+});
+
+test('application lifecycle and model allow-list are enforced by the gateway', async () => {
+  const { db, gateway, apps } = setup();
+  const app = apps.register({ appName: 'Runtime App' }, 'tester');
+  gateway.fetchImpl = (async () =>
+    ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [] }),
+    }) as Response) as unknown as typeof fetch;
+
+  // Active and unrestricted: allowed.
+  await gateway.chat(request(), app.appId, 'runtime-1');
+
+  // Model outside the application allow-list: rejected before upstream.
+  apps.updateSettings(
+    app.appId,
+    { allowedModels: ['only-this-model'] },
+    'tester',
+  );
+  await assert.rejects(
+    () => gateway.chat(request(), app.appId, 'runtime-2'),
+    /not allowed for this application/,
+  );
+
+  // Streaming disabled.
+  apps.updateSettings(
+    app.appId,
+    { streamingEnabled: false, allowedModels: [] },
+    'tester',
+  );
+  await assert.rejects(async () => {
+    for await (const _chunk of gateway.streamChunks(
+      request({ stream: true }),
+      app.appId,
+      'runtime-3',
+    )) {
+      // consume
+    }
+  }, /Streaming is disabled/);
+
+  // Disabled application: no processing at all.
+  apps.setLifecycle(app.appId, 'disable', 'tester');
+  await assert.rejects(
+    () => gateway.chat(request(), app.appId, 'runtime-4'),
+    /disabled and cannot process requests/,
+  );
   db.onModuleDestroy();
 });

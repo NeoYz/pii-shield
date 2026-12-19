@@ -10,4 +10,6 @@ export interface NerBackend {
   readonly id: string;
   readonly enabled: boolean;
   analyze(text: string, model?: string): Promise<RecognizerResult[]>;
+  /** Optional readiness detail for probes (model loaded, failed, ...). */
+  readiness?(): { status: string; model?: string };
 }

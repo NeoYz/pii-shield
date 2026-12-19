@@ -56,6 +56,44 @@ export class ApiKeysService implements OnModuleInit {
     return this.repository.list();
   }
 
+  listForApp(appId: string): ApiKeyRecord[] {
+    this.ensureSeeded();
+    return this.repository.list().filter((key) => key.appId === appId);
+  }
+
+  findById(id: string): ApiKeyRecord | null {
+    this.ensureSeeded();
+    return this.repository.findById(id);
+  }
+
+  /**
+   * Rotate a credential: mint a replacement with the same metadata and give
+   * the old key a bounded grace period instead of an abrupt cutoff.
+   */
+  rotate(
+    id: string,
+    graceSeconds: number,
+  ): {
+    key: string;
+    record: ApiKeyRecord;
+    previousExpiresAt: number;
+  } | null {
+    this.ensureSeeded();
+    const previous = this.repository.findById(id);
+    if (!previous || previous.revokedAt) return null;
+    const created = this.create({
+      name: `${previous.name} (rotated)`,
+      role: previous.role,
+      appId: previous.appId,
+      expiresAt: previous.expiresAt,
+      scopes: previous.scopes,
+    });
+    const previousExpiresAt =
+      Math.floor(Date.now() / 1000) + Math.max(0, graceSeconds);
+    this.repository.expire(id, previousExpiresAt);
+    return { ...created, previousExpiresAt };
+  }
+
   create(input: {
     name: string;
     role: ApiKeyRole;

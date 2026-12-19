@@ -50,14 +50,25 @@ export class SystemController {
 
   @Get('ready')
   @Public()
-  ready(): { status: string } {
-    // Readiness probe: the process can serve traffic only with a usable DB.
+  ready(): { status: string; ner: Array<{ id: string; status: string }> } {
+    // Readiness probe: the process can serve traffic only with a usable DB
+    // and no enabled NER backend stuck in a failed state.
     try {
       this.database.db.prepare('SELECT 1').get();
-      return { status: 'ready' };
     } catch {
       throw new ServiceUnavailableException('Database is not ready');
     }
+    const ner = this.ner.readiness();
+    if (ner.some((backend) => backend.enabled && backend.status === 'failed')) {
+      throw new ServiceUnavailableException('A required NER backend failed');
+    }
+    return {
+      status: 'ready',
+      ner: ner.map((backend) => ({
+        id: backend.id,
+        status: backend.status,
+      })),
+    };
   }
 
   @Get('me')
@@ -126,7 +137,7 @@ export class SystemController {
   @Get('stats')
   @RequireUser()
   stats() {
-    const apps = this.apps.list();
+    const apps = this.apps.list().items;
     return {
       apps: apps.length,
       sessions: this.sessions.count(),

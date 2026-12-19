@@ -21,7 +21,7 @@ import { cn } from '../../lib/utils';
 import { Badge } from '../ui';
 import { Button } from '../ui/button';
 import { useApi } from '../../hooks/use-api';
-import { AppRecord } from '../../lib/types';
+import { AppListResponse } from '../../lib/types';
 import { Separator } from '../ui/separator';
 import { TooltipProvider } from '../ui/tooltip';
 import {
@@ -51,7 +51,8 @@ export default function Layout() {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [theme, setTheme] = useState(getTheme());
   const [searchOpen, setSearchOpen] = useState(false);
-  const { data: apps } = useApi<AppRecord[]>('/apps');
+  const { data: appsPage } = useApi<AppListResponse>('/apps?pageSize=100');
+  const apps = appsPage?.items ?? [];
   const { data: platform } = usePlatform();
   const settings = getSettings();
   const location = useLocation();

@@ -5,17 +5,31 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseIntPipe,
+  Patch,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import { AppsService } from './apps.service';
 import {
   AllowListDto,
+  AppSettingsDto,
+  AuditQueryDto,
+  CloneApplicationDto,
+  CreateAppCredentialDto,
+  CreateApplicationDto,
   EntityKeywordAllowListDto,
   EntityTypeAllowListDto,
+  ImportApplicationDto,
+  LifecycleDto,
+  ListApplicationsQueryDto,
   NerBackendsDto,
+  PublishConfigurationDto,
   RegisterAppDto,
   UpdateAppConfigDto,
+  UpdateApplicationDto,
+  ValidateConfigurationDto,
 } from './apps.dto';
 import {
   CurrentPrincipal,
@@ -24,24 +38,48 @@ import {
 } from '../auth/auth.decorators';
 import { Principal } from '../auth/principal';
 
+/**
+ * Application management V2.
+ *
+ * Every operation is project-scoped by the tenant interceptor and
+ * application-scoped by the repository (`WHERE project_id = ?`). Mutations
+ * require a project admin role; reads require an authenticated user.
+ * The legacy per-field endpoints are kept for backward compatibility.
+ */
 @Controller('apps')
 export class AppsController {
   constructor(private readonly apps: AppsService) {}
 
+  @Get()
+  @RequireUser()
+  list(@Query() query: ListApplicationsQueryDto) {
+    return this.apps.list(query);
+  }
+
+  @Get('templates')
+  @RequireUser()
+  templates() {
+    return this.apps.templates();
+  }
+
   @Post()
   @RequireUser()
   @RequireProjectRole('admin')
-  register(
-    @Body() dto: RegisterAppDto,
+  create(
+    @Body() dto: CreateApplicationDto,
     @CurrentPrincipal() principal: Principal,
   ) {
-    return this.apps.register(dto, principal.name);
+    return this.apps.create(dto, principal.name);
   }
 
-  @Get()
+  @Post('import')
   @RequireUser()
-  list() {
-    return this.apps.list();
+  @RequireProjectRole('admin')
+  import(
+    @Body() dto: ImportApplicationDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.importConfiguration(dto, principal.name);
   }
 
   @Get(':appId')
@@ -49,6 +87,163 @@ export class AppsController {
   get(@Param('appId') appId: string) {
     return this.apps.get(appId);
   }
+
+  @Patch(':appId')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  update(
+    @Param('appId') appId: string,
+    @Body() dto: UpdateApplicationDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.update(appId, dto, principal.name);
+  }
+
+  @Delete(':appId')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  @HttpCode(204)
+  remove(
+    @Param('appId') appId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    this.apps.remove(appId, principal.name);
+  }
+
+  @Post(':appId/lifecycle')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  lifecycle(
+    @Param('appId') appId: string,
+    @Body() dto: LifecycleDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.setLifecycle(appId, dto.action, principal.name);
+  }
+
+  @Post(':appId/clone')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  clone(
+    @Param('appId') appId: string,
+    @Body() dto: CloneApplicationDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.clone(appId, dto, principal.name);
+  }
+
+  @Get(':appId/effective-config')
+  @RequireUser()
+  effectiveConfig(@Param('appId') appId: string) {
+    return this.apps.effectiveConfiguration(appId);
+  }
+
+  @Post(':appId/validate')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  validate(
+    @Param('appId') appId: string,
+    @Body() dto: ValidateConfigurationDto,
+  ) {
+    return this.apps.validateConfiguration(appId, dto);
+  }
+
+  @Post(':appId/publish')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  publish(
+    @Param('appId') appId: string,
+    @Body() dto: PublishConfigurationDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.publishConfiguration(appId, dto, principal.name);
+  }
+
+  @Get(':appId/config-versions')
+  @RequireUser()
+  versions(@Param('appId') appId: string) {
+    return this.apps.listVersions(appId);
+  }
+
+  @Post(':appId/rollback/:version')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  rollback(
+    @Param('appId') appId: string,
+    @Param('version', ParseIntPipe) version: number,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.rollback(appId, version, principal.name);
+  }
+
+  @Get(':appId/metrics')
+  @RequireUser()
+  metrics(@Param('appId') appId: string, @Query('since') since?: string) {
+    return this.apps.metrics(appId, since);
+  }
+
+  @Get(':appId/audit')
+  @RequireUser()
+  audit(@Param('appId') appId: string, @Query() query: AuditQueryDto) {
+    return this.apps.auditHistory(appId, query);
+  }
+
+  @Get(':appId/export')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  export(@Param('appId') appId: string) {
+    return this.apps.exportConfiguration(appId);
+  }
+
+  /* ------------------------------ credentials ------------------------------ */
+
+  @Get(':appId/api-keys')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  listCredentials(@Param('appId') appId: string) {
+    return this.apps.listCredentials(appId);
+  }
+
+  @Post(':appId/api-keys')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  createCredential(
+    @Param('appId') appId: string,
+    @Body() dto: CreateAppCredentialDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.createCredential(appId, dto, principal.name);
+  }
+
+  @Delete(':appId/api-keys/:keyId')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  @HttpCode(204)
+  revokeCredential(
+    @Param('appId') appId: string,
+    @Param('keyId') keyId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    this.apps.revokeCredential(appId, keyId, principal.name);
+  }
+
+  @Post(':appId/api-keys/:keyId/rotate')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  rotateCredential(
+    @Param('appId') appId: string,
+    @Param('keyId') keyId: string,
+    @Query('graceSeconds') graceSeconds: string | undefined,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    const grace = Math.min(
+      Math.max(Number(graceSeconds ?? 86_400), 0),
+      604_800,
+    );
+    return this.apps.rotateCredential(appId, keyId, grace, principal.name);
+  }
+
+  /* --------------------- legacy per-field configuration -------------------- */
 
   @Put(':appId/config')
   @RequireUser()
@@ -72,15 +267,15 @@ export class AppsController {
     return this.apps.updateConfig(appId, dto, principal.name);
   }
 
-  @Delete(':appId')
+  @Patch(':appId/settings')
   @RequireUser()
   @RequireProjectRole('admin')
-  @HttpCode(204)
-  remove(
+  updateSettings(
     @Param('appId') appId: string,
+    @Body() dto: AppSettingsDto,
     @CurrentPrincipal() principal: Principal,
   ) {
-    this.apps.remove(appId, principal.name);
+    return this.apps.updateSettings(appId, dto, principal.name);
   }
 
   @Put(':appId/allow-list')
@@ -94,6 +289,7 @@ export class AppsController {
     return this.apps.setAllowList(appId, dto.allowList, principal.name);
   }
 
+  /** Legacy alias kept for the existing console. */
   @Post(':appId/allow-list')
   @RequireUser()
   @RequireProjectRole('admin')
@@ -164,7 +360,11 @@ export class AppsController {
     @Body() dto: EntityKeywordAllowListDto,
     @CurrentPrincipal() principal: Principal,
   ) {
-    return this.apps.setEntityKeywordAllowList(appId, dto, principal.name);
+    return this.apps.setEntityKeywordAllowList(
+      appId,
+      dto.entityKeywordAllowList,
+      principal.name,
+    );
   }
 
   @Post(':appId/entity-keyword-allow-list')
@@ -175,7 +375,11 @@ export class AppsController {
     @Body() dto: EntityKeywordAllowListDto,
     @CurrentPrincipal() principal: Principal,
   ) {
-    return this.apps.setEntityKeywordAllowList(appId, dto, principal.name);
+    return this.apps.setEntityKeywordAllowList(
+      appId,
+      dto.entityKeywordAllowList,
+      principal.name,
+    );
   }
 
   @Put(':appId/ner-backends')
@@ -198,5 +402,16 @@ export class AppsController {
     @CurrentPrincipal() principal: Principal,
   ) {
     return this.apps.setNerBackends(appId, dto.nerBackends, principal.name);
+  }
+
+  /** Kept for clients that registered with only a name. */
+  @Post('register')
+  @RequireUser()
+  @RequireProjectRole('admin')
+  register(
+    @Body() dto: RegisterAppDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.apps.register(dto, principal.name);
   }
 }

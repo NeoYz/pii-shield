@@ -12,6 +12,7 @@ import fastifySwaggerUi from '@fastify/swagger-ui';
 import { AppModule } from './app.module';
 import { DEFAULT_ENCRYPT_BACKEND, initPqc } from '@pii-shield/core';
 import { initPrivacyRedact } from './app/pii/recognizers/privacy-redact';
+import { OpenAiErrorFilter } from './app/gateway/openai-error.filter';
 import {
   assertSecurityConfig,
   corsOriginList,
@@ -69,6 +70,19 @@ async function bootstrap(): Promise<void> {
   app.enableCors({
     origin: corsOriginList(process.env.CORS_ORIGIN),
     credentials: true,
+    // @fastify/cors defaults to GET/HEAD/POST only; the console uses
+    // PUT/PATCH/DELETE for application management.
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-API-Key',
+      'X-Project-Id',
+      'X-App-Id',
+      'X-Conversation-Id',
+      'X-Conversation-Shared',
+      'X-Bootstrap-Token',
+    ],
   });
   app.useGlobalPipes(
     new ValidationPipe({
@@ -77,6 +91,7 @@ async function bootstrap(): Promise<void> {
       forbidNonWhitelisted: true,
     }),
   );
+  app.useGlobalFilters(new OpenAiErrorFilter());
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('PII Shield API')

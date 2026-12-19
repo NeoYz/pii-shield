@@ -36,6 +36,11 @@ export class TransformersNerBackend implements NerBackend {
   analyze(text: string, model?: string): Promise<RecognizerResult[]> {
     return this.recognizer.analyzeAsync(text, model);
   }
+
+  readiness(): { status: string; model: string } {
+    const state = this.recognizer.readiness();
+    return { status: state.status, model: state.model };
+  }
 }
 
 export class PresidioNerBackend implements NerBackend {

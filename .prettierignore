@@ -8,3 +8,5 @@ coverage
 packages/vendor
 # Helm templates are Go-template YAML, not parseable as plain YAML.
 deploy/helm/**/templates
+
+.venv

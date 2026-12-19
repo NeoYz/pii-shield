@@ -1,6 +1,7 @@
 import { DetectionError } from '@pii-shield/sdk';
 import { RecognizerResult } from '@pii-shield/core';
 import { assertSafeOutboundUrl } from '../../helper/ssrf';
+import { codePointSpanToUtf16 } from './offsets';
 
 /**
  * Client for the optional Presidio sidecar (`packages/sidecar`).
@@ -78,14 +79,18 @@ export class PresidioNerRecognizer {
       const payload = (await response.json()) as PresidioEntity[];
       return payload
         .filter((entity) => entity.score >= this.settings.threshold)
-        .map((entity) => ({
-          entityType:
-            entity.entity_type === 'NRP' ? 'PERSON' : entity.entity_type,
-          start: entity.start,
-          end: entity.end,
-          score: entity.score,
-          recognizer: this.name,
-        }));
+        .map((entity) => {
+          // Python code-point offsets -> JavaScript UTF-16 offsets.
+          const span = codePointSpanToUtf16(text, entity.start, entity.end);
+          return {
+            entityType:
+              entity.entity_type === 'NRP' ? 'PERSON' : entity.entity_type,
+            start: span.start,
+            end: span.end,
+            score: entity.score,
+            recognizer: this.name,
+          };
+        });
     } catch (cause) {
       const message = `Presidio NER failed: ${(cause as Error).message}`;
       if (this.settings.strict) throw new DetectionError(message);

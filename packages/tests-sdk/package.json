@@ -1,0 +1,16 @@
+{
+  "name": "tests-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official OpenAI SDK integration tests for the PII Shield gateway",
+  "scripts": {
+    "test": "tsx --test ts/*.test.ts",
+    "e2e": "bash run-e2e.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "openai": "7.79.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.8.3"
+  }
+}

@@ -291,15 +291,20 @@
     {
       "id": "gateway-client-compat",
       "name": "OpenAI-compatible gateway against real client SDKs",
-      "status": "MISSING",
-      "sources": ["packages/server/api/src/app/gateway"],
-      "tests": ["packages/server/api/test/openai-gateway.test.ts"],
+      "status": "PARTIAL",
+      "sources": ["packages/tests-sdk", "packages/server/api/src/app/gateway"],
+      "tests": [
+        "packages/tests-sdk/ts/gateway.test.ts",
+        "packages/tests-sdk/python/test_gateway.py",
+        "packages/server/api/test/openai-gateway.test.ts"
+      ],
       "verification": {
-        "status": "MISSING",
-        "evidence": "In-process tests cover JSON, SSE, tool calls, errors and routing. OpenAI Python/TypeScript SDK, Ollama, vLLM and DeepSeek clients were not executed."
+        "status": "PARTIAL",
+        "evidence": "Official OpenAI TS SDK 15/15 (16/16 with real NER) and Python SDK 10/10 against a controlled upstream. No real inference provider was executed."
       },
       "limitations": [
-        "Unsupported API fields are documented only by omission in the DTO."
+        "Real vLLM/Ollama/DeepSeek/OpenAI provider not verified.",
+        "Browser E2E not executed."
       ],
       "releaseBlocking": false
     },
@@ -333,10 +338,11 @@
       ],
       "verification": {
         "status": "PARTIAL",
-        "evidence": "Model catalog, Persian/Arabic rule packs and normalization have unit tests; no model was evaluated on held-out multilingual data."
+        "evidence": "Focused 320-document corpus: hybrid exact-span F1 en 80.8%, fa 80.0%, ar 68.0%, mixed 75.0%; residual leakage 1/830 values."
       },
       "limitations": [
-        "Model licenses, artifact integrity and actual F1 per language remain unverified."
+        "q4 quantization and tokenizer fragmentation produce noisy spans.",
+        "Not an enterprise held-out benchmark; corpus generators may still leak through shared templates."
       ],
       "releaseBlocking": false
     },
@@ -402,6 +408,108 @@
         "Redaction is irreversible by design; the original value is not recoverable."
       ],
       "releaseBlocking": false
+    },
+    {
+      "id": "real-ner-inference",
+      "name": "Real local ONNX NER inference through the pipeline",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/server/api/src/app/pii/recognizers/transformers-ner.ts",
+        "packages/server/api/src/app/pii/recognizers/ner-coordinator.ts",
+        "packages/server/api/src/app/pii/recognizers/ner-backends.ts"
+      ],
+      "tests": [
+        "packages/server/api/test/ner-real-inference.test.ts",
+        "packages/server/api/test/ner-backends.test.ts",
+        "packages/tests-sdk/ts/gateway.test.ts"
+      ],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "Real ONNX inference executed for English (Xenova/bert-base-NER) and Persian/Arabic (nym multilingual q4); gateway SDK E2E with NER enabled 16/16."
+      },
+      "limitations": [
+        "ONNX inference is not cancellable mid-execution.",
+        "No GPU validation."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "application-management-v2",
+      "name": "Application lifecycle, metadata and management API",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/server/api/src/app/apps",
+        "packages/server/api/src/app/database/migrations/0020-application-management.ts",
+        "packages/web/src/features/applications"
+      ],
+      "tests": [
+        "packages/server/api/test/application-v2.test.ts",
+        "packages/server/api/test/openai-gateway.test.ts",
+        "packages/tests-e2e/tests/applications-v2.spec.ts"
+      ],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "12 service tests, gateway runtime-enforcement test, 2 Playwright lifecycle/filter tests (12/12 suite)."
+      },
+      "limitations": [
+        "GET /apps now returns a paginated envelope (in-repo clients updated)."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "application-config-versioning",
+      "name": "Application configuration publish, history and rollback",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/server/api/src/app/apps/apps.repository.ts",
+        "packages/server/api/src/app/apps/apps.service.ts"
+      ],
+      "tests": ["packages/server/api/test/application-v2.test.ts"],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "Atomic publish with optimistic concurrency (409 on stale editor), immutable history, rollback revalidation."
+      },
+      "limitations": [
+        "History starts at the first explicit publish; legacy field mutations only bump the version."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "application-scoped-credentials",
+      "name": "Application-bound API credentials with rotation",
+      "status": "VERIFIED",
+      "sources": [
+        "packages/server/api/src/app/apps/apps.service.ts",
+        "packages/server/api/src/app/auth/api-keys.service.ts"
+      ],
+      "tests": ["packages/server/api/test/application-v2.test.ts"],
+      "verification": {
+        "status": "VERIFIED",
+        "evidence": "One-time secret, cross-application revoke denied, rotation with grace period, binding enforced by authorizedAppId."
+      },
+      "limitations": [
+        "No dedicated SDK E2E using an application-scoped credential."
+      ],
+      "releaseBlocking": false
+    },
+    {
+      "id": "application-analytics",
+      "name": "Application analytics from real aggregates",
+      "status": "PARTIAL",
+      "sources": [
+        "packages/server/api/src/app/apps/apps.repository.ts",
+        "packages/web/src/features/applications/application-v2-tabs.tsx"
+      ],
+      "tests": ["packages/server/api/test/application-v2.test.ts"],
+      "verification": {
+        "status": "PARTIAL",
+        "evidence": "Usage/token/cost/endpoint/audit aggregates are real; latency, blocked requests and entity distribution are reported unavailable."
+      },
+      "limitations": [
+        "Requires persisting per-request latency/entity counters before more can be shown."
+      ],
+      "releaseBlocking": false
     }
-  ]
+  ],
+  "phase": "application-management-v2"
 }

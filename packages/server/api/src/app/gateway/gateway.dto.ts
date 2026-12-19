@@ -134,6 +134,10 @@ export class ChatCompletionDto {
   user?: string;
 
   @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>;
+
+  @IsOptional()
   response_format?: unknown;
 
   @IsOptional()

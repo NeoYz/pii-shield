@@ -198,15 +198,21 @@ export class ProxyService implements OnModuleDestroy {
             arguments: call.arguments,
             policyToolDestinations: policy.toolDestinations,
           });
+          const allowed =
+            decision.allowed && app?.settings.restoreEnabled !== false;
           this.audit?.record(
-            decision.allowed
+            allowed
               ? 'TOOL_ARGUMENTS_RESTORED'
               : 'TOOL_ARGUMENTS_RESTORE_DENIED',
             input.appId ?? 'gateway',
             call.name,
             {
-              allowed: decision.allowed,
-              reason: decision.reason,
+              allowed,
+              reason: allowed
+                ? decision.reason
+                : app?.settings.restoreEnabled === false
+                  ? 'restoration-disabled'
+                  : decision.reason,
               conversation: input.conversationId,
             },
             'proxy',
@@ -214,14 +220,14 @@ export class ProxyService implements OnModuleDestroy {
           return {
             id: call.id,
             name: call.name,
-            arguments: decision.allowed
+            arguments: allowed
               ? await this.restoreArguments(
                   conversation,
                   call.arguments,
                   decision,
                 )
               : this.parseArguments(call.arguments),
-            argumentsRestored: decision.allowed,
+            argumentsRestored: allowed,
           };
         }),
       );
@@ -230,7 +236,10 @@ export class ProxyService implements OnModuleDestroy {
         conversationId: input.conversationId,
         anonymizedText,
         rawContent: llm.content,
-        content: await conversation.deanonymize(llm.content),
+        content:
+          app?.settings.restoreEnabled === false
+            ? llm.content
+            : await conversation.deanonymize(llm.content),
         toolCalls,
       };
     } catch (cause) {

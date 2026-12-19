@@ -27,7 +27,7 @@ import { api, errorMessage } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import {
   AnonymizeResponse,
-  AppRecord,
+  AppListResponse,
   DeanonymizeResponse,
   DetectedEntity,
 } from '../../lib/types';
@@ -72,7 +72,7 @@ const SECTION_LABEL =
 export default function PlaygroundPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const appsApi = useApi<AppRecord[]>('/apps');
+  const appsApi = useApi<AppListResponse>('/apps?pageSize=100');
   const supportedApi = useApi<string[]>('/supported-entities');
 
   const [mode, setMode] = useState<Mode>('anonymize');
@@ -105,7 +105,7 @@ export default function PlaygroundPage() {
     [allowListText],
   );
 
-  const appOptions = appsApi.data ?? [];
+  const appOptions = appsApi.data?.items ?? [];
   const selectedApp = appOptions.find((app) => app.appId === appId);
 
   const handleFileResult = (result: RedactResult) => {

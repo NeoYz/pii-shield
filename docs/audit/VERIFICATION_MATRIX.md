@@ -13,8 +13,12 @@ YAML, type-checks alone or an earlier audit's claim never upgrade a status.
 | --- | --- |
 | `bun run build` | PASS - 4/4 workspaces (core, sdk, api, web) |
 | `bun run lint` (`tsc --noEmit` per workspace) | PASS - 6/6 |
-| `bun run test` (`ENCRYPTION_BACKEND=aes tsx --test test/*.test.ts`) | PASS - 303 tests, 295 pass, 8 skipped, 0 fail |
+| `bun run test` (`ENCRYPTION_BACKEND=aes tsx --test test/*.test.ts`) | PASS - 312 tests, 301 pass, 11 skipped, 0 fail |
 | `bun run test:pqc` | PASS - 6/6 |
+| `RUN_REAL_NER_TESTS=true tsx --test test/ner-real-inference.test.ts` | PASS - 3/3 real ONNX inference (English, Persian/Arabic, chunking) |
+| `RUN_REAL_NER_TESTS=true tsx bench/ner-eval/run.ts` | PASS - 320 documents, hybrid F1 76.5% |
+| `bash packages/tests-sdk/run-e2e.sh` | PASS - TS SDK 15/15, Python SDK 10/10 |
+| `NER_ENABLED=true bash packages/tests-sdk/run-e2e.sh` | PASS - TS SDK 16/16, Python SDK 10/10 |
 | `bun run bench` (`bench/run.ts`) | PASS - 51 entries / 180 entities, P 97.7% R 93.3% F1 95.5%, multilingual F1 99.1%, restoration 51/51 |
 | `bun run format:check` | PASS after formatting the files touched in this pass |
 | `migrate:sessions --verify` / `--dry-run` / real run / `--verify` | PASS - exit 1 / 0 / 0 / 0 on a seeded legacy database |
@@ -40,13 +44,26 @@ YAML, type-checks alone or an earlier audit's claim never upgrade a status.
 | Redis quotas | PARTIAL | Throttler tested; quota holds are SQLite, streaming output not metered |
 | PostgreSQL metadata backend | MISSING | Only conversation state has a PG store |
 | Independent detection evaluation | MISSING | Regression corpus only |
-| Multilingual NER improvement | PARTIAL | Catalog + rule-pack tests; no independent model evaluation |
-| Gateway client compatibility | MISSING | No real SDK/Ollama/vLLM/DeepSeek client executed |
+| Multilingual NER improvement | PARTIAL | Measured hybrid F1 en 80.8 / fa 80.0 / ar 68.0; no tuning or enterprise benchmark |
+| Gateway client compatibility | PARTIAL | Official OpenAI TS/Python SDKs pass against the controlled upstream; real providers not executed |
+| Real local NER backend | VERIFIED | Real ONNX inference in unit tests, evaluation and SDK E2E |
 | Production Compose stack | BLOCKED | Image build killed by disk exhaustion |
 | Helm chart in a real cluster | BLOCKED | No Kubernetes tooling |
 | k6 load/soak/failure tests | BLOCKED | k6 unavailable |
 | Browser E2E | BLOCKED | No running stack |
 | Regression benchmark | VERIFIED | Reproduced documented numbers |
+
+## Application Management V2 (this phase)
+
+| Capability | Status | Evidence |
+| --- | --- | --- |
+| Application domain model, lifecycle, runtime enforcement | VERIFIED | `application-v2.test.ts`, gateway runtime test |
+| Configuration validation, publish, history, rollback, concurrency | VERIFIED | `application-v2.test.ts` |
+| Application-scoped credentials and rotation | VERIFIED | `application-v2.test.ts` |
+| Console list, wizard, detail tabs, settings, analytics, audit | VERIFIED (Playwright) | 12/12 E2E |
+| Effective policy viewer | VERIFIED | `/policies/effective/:appId` + type-checked UI |
+| Embedded policy editor | PARTIAL | Existing policy page reused via deep link |
+| Application analytics | PARTIAL | Aggregates available; latency/blocked/entity metrics not persisted |
 
 ## Claims from the previous audit that do not survive verification
 

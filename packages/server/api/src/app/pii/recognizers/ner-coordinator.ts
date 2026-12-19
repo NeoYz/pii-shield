@@ -65,6 +65,25 @@ export class NerCoordinator {
       .map((backend) => backend.id);
   }
 
+  /** Readiness detail for /ready and the admin console. */
+  readiness(): Array<{
+    id: NerBackendId;
+    enabled: boolean;
+    status: string;
+    model?: string;
+  }> {
+    return this.backendList.map((backend) => ({
+      id: backend.id,
+      enabled: backend.enabled,
+      status:
+        backend.readiness?.().status ??
+        (backend.enabled ? 'unloaded' : 'disabled'),
+      ...(backend.readiness?.().model
+        ? { model: backend.readiness?.().model }
+        : {}),
+    }));
+  }
+
   async analyze(
     text: string,
     requested?: string[],
@@ -84,10 +103,25 @@ export class NerCoordinator {
     options: { strict?: boolean; timeoutMs?: number } = {},
   ): Promise<NerRunReport> {
     const selected = requested && requested.length ? new Set(requested) : null;
+    const known = new Map(
+      this.backendList.map((backend) => [backend.id, backend]),
+    );
     const active = this.backendList.filter(
       (backend) => backend.enabled && (!selected || selected.has(backend.id)),
     );
-    if (active.length === 0) return { results: [], failures: [] };
+    // A requested backend that is disabled or unknown is a failure, not a
+    // silent omission: mandatory NER must never degrade to regex-only.
+    const unavailable = (requested ?? [])
+      .filter((id) => !known.get(id)?.enabled)
+      .map((id) => ({
+        backend: id,
+        message: known.has(id)
+          ? 'backend is disabled'
+          : 'backend is not configured',
+      }));
+    if (active.length === 0 && unavailable.length === 0) {
+      return { results: [], failures: [] };
+    }
 
     const timeoutMs = options.timeoutMs ?? timeoutFromEnv();
     const settled = await Promise.allSettled(
@@ -97,7 +131,9 @@ export class NerCoordinator {
     );
 
     const results: RecognizerResult[] = [];
-    const failures: Array<{ backend: NerBackendId; message: string }> = [];
+    const failures: Array<{ backend: NerBackendId; message: string }> = [
+      ...unavailable,
+    ];
     settled.forEach((outcome, index) => {
       const id = active[index].id;
       if (outcome.status === 'fulfilled') {
