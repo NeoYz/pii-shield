@@ -52,8 +52,10 @@ export async function refreshSession(): Promise<boolean> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       const auth = getAuth();
-      if (!auth?.refreshToken) return false;
       const { baseUrl } = getSettings();
+      // The refresh token normally lives in an HttpOnly cookie, which JS
+      // cannot see: always attempt the call and keep the legacy body token
+      // only for older clients.
       try {
         const response = await fetch(
           `${baseUrl.replace(/\/$/, '')}/auth/refresh`,
@@ -62,7 +64,7 @@ export async function refreshSession(): Promise<boolean> {
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(
-              auth.refreshToken ? { refreshToken: auth.refreshToken } : {},
+              auth?.refreshToken ? { refreshToken: auth.refreshToken } : {},
             ),
           },
         );
